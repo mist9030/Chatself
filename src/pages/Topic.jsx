@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
-  collection, addDoc, onSnapshot,
-  query, orderBy, serverTimestamp, doc, updateDoc, increment
+  collection, addDoc, onSnapshot, query, orderBy,
+  serverTimestamp, doc, updateDoc, increment, deleteDoc
 } from "firebase/firestore";
 import { auth, db } from "../firebase";
 
@@ -14,40 +14,110 @@ function timeStr(ts) {
   return ts.toDate().toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" });
 }
 
-function ResourceBubble({ res }) {
-  if (res.type === "text") return (
-    <div className="bubble bubble-text">
-      <p>{res.content}</p>
-      <span className="bubble-time">{timeStr(res.createdAt)}</span>
-    </div>
-  );
-  if (res.type === "image") return (
-    <div className="bubble bubble-img">
-      <img src={res.fileUrl} alt="" onClick={() => window.open(res.fileUrl)} />
-      <span className="bubble-time">{timeStr(res.createdAt)}</span>
-    </div>
-  );
-  if (res.type === "pdf" || res.type === "file") return (
-    <div className="bubble bubble-file" onClick={() => window.open(res.fileUrl)}>
-      <div className="file-icon">📄</div>
-      <div className="file-info">
-        <p>{res.fileName}</p>
-        <span>{res.fileSize ? (res.fileSize / 1024 / 1024).toFixed(1) + " MB" : ""} · tap to open</span>
+function ResourceBubble({ res, onDelete, onStar, onPin }) {
+  const [showMenu, setShowMenu] = useState(false);
+  const pressTimer = useRef(null);
+
+  const startPress = () => {
+    pressTimer.current = setTimeout(() => setShowMenu(true), 500);
+  };
+  const endPress = () => clearTimeout(pressTimer.current);
+
+  const content = () => {
+    if (res.type === "text") return (
+      <div className="bubble-text"><p>{res.content}</p></div>
+    );
+    if (res.type === "image") return (
+      <div className="bubble-img">
+        <img src={res.fileUrl} alt="" onClick={() => window.open(res.fileUrl)} />
       </div>
-      <span className="bubble-time" style={{ alignSelf: "flex-end" }}>{timeStr(res.createdAt)}</span>
-    </div>
-  );
-  if (res.type === "link") return (
-    <div className="bubble bubble-link" onClick={() => window.open(res.content, "_blank")}>
-      <div className="link-icon">🔗</div>
-      <div className="link-info">
-        <p>{res.content}</p>
-        <span>tap to open</span>
+    );
+    if (res.type === "pdf" || res.type === "file") return (
+      <div className="bubble-file" onClick={() => window.open(res.fileUrl)}>
+        <div className="file-icon">📄</div>
+        <div className="file-info">
+          <p>{res.fileName}</p>
+          <span>{res.fileSize ? (res.fileSize / 1024 / 1024).toFixed(1) + " MB" : ""} · tap to open</span>
+        </div>
       </div>
-      <span className="bubble-time" style={{ alignSelf: "flex-end" }}>{timeStr(res.createdAt)}</span>
-    </div>
+    );
+    if (res.type === "link") return (
+      <div className="bubble-link" onClick={() => window.open(res.content, "_blank")}>
+        <div className="link-icon">🔗</div>
+        <div className="link-info">
+          <p>{res.content}</p>
+          <span>tap to open</span>
+        </div>
+      </div>
+    );
+    return null;
+  };
+
+  return (
+    <>
+      <div
+        className={`bubble${res.isStarred ? " bubble-starred" : ""}${res.isPinned ? " bubble-pinned" : ""}`}
+        onContextMenu={e => { e.preventDefault(); setShowMenu(true); }}
+        onTouchStart={startPress}
+        onTouchEnd={endPress}
+        onTouchMove={endPress}
+      >
+        <div style={{ display: "flex", gap: 6, marginBottom: res.isStarred || res.isPinned ? 4 : 0 }}>
+          {res.isPinned && <span className="star-badge">📌 Pinned</span>}
+          {res.isStarred && <span className="star-badge">⭐</span>}
+        </div>
+        {content()}
+        <span className="bubble-time">{timeStr(res.createdAt)}</span>
+      </div>
+
+      {showMenu && (
+        <div className="modal-overlay" onClick={() => setShowMenu(false)}>
+          <div className="modal-sheet" onClick={e => e.stopPropagation()}>
+            <div className="modal-handle" />
+            <div style={{ padding: "0 4px 10px", borderBottom: "1px solid #f0f0f0", marginBottom: 6 }}>
+              <p style={{ fontSize: 13, color: "#888", textAlign: "center" }}>
+                {res.type === "text" || res.type === "link"
+                  ? (res.content?.slice(0, 40) + (res.content?.length > 40 ? "..." : ""))
+                  : res.fileName || "Resource"}
+              </p>
+            </div>
+            <div className="menu-list">
+              <div className="menu-item" onClick={() => { onStar(res); setShowMenu(false); }}>
+                <span>{res.isStarred ? "💔" : "⭐"}</span>
+                {res.isStarred ? "Remove star" : "Star this"}
+              </div>
+              <div className="menu-item" onClick={() => { onPin(res); setShowMenu(false); }}>
+                <span>📌</span>
+                {res.isPinned ? "Unpin" : "Pin to top"}
+              </div>
+              {(res.type === "text" || res.type === "link") && (
+                <div className="menu-item" onClick={() => {
+                  navigator.clipboard.writeText(res.content);
+                  setShowMenu(false);
+                  alert("Copied!");
+                }}>
+                  <span>📋</span> Copy text
+                </div>
+              )}
+              {res.fileUrl && (
+                <div className="menu-item" onClick={() => { window.open(res.fileUrl); setShowMenu(false); }}>
+                  <span>📥</span> Open / Download
+                </div>
+              )}
+              {res.type === "link" && (
+                <div className="menu-item" onClick={() => { window.open(res.content, "_blank"); setShowMenu(false); }}>
+                  <span>🌐</span> Open link
+                </div>
+              )}
+              <div className="menu-item menu-danger" onClick={() => { onDelete(res.id); setShowMenu(false); }}>
+                <span>🗑️</span> Delete
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
-  return null;
 }
 
 export default function Topic() {
@@ -60,15 +130,23 @@ export default function Topic() {
   const [uploadProgress, setUploadProgress] = useState(0);
   const bottomRef = useRef(null);
   const fileInputRef = useRef(null);
+  const isFirstLoad = useRef(true);
 
   useEffect(() => {
+    isFirstLoad.current = true;
     const q = query(
       collection(db, "users", uid, "topics", topicId, "resources"),
       orderBy("createdAt", "asc")
     );
     const unsub = onSnapshot(q, snap => {
       setResources(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
+      if (isFirstLoad.current) {
+        setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "instant" }), 50);
+        isFirstLoad.current = false;
+      } else {
+        const hasNew = snap.docChanges().some(c => c.type === "added");
+        if (hasNew) setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
+      }
     });
     return () => unsub();
   }, [topicId, uid]);
@@ -89,6 +167,8 @@ export default function Topic() {
     await addDoc(collection(db, "users", uid, "topics", topicId, "resources"), {
       type: isLink ? "link" : "text",
       content: t,
+      isStarred: false,
+      isPinned: false,
       createdAt: serverTimestamp(),
     });
     await updateTopicMeta(isLink ? "🔗 " + t.slice(0, 40) : t.slice(0, 50));
@@ -98,42 +178,60 @@ export default function Topic() {
     if (!file) return;
     setUploading(true);
     setUploadProgress(0);
+    let didFail = false;
     try {
       const isImage = file.type.startsWith("image/");
       const isPdf = file.type === "application/pdf";
       const resourceType = isImage ? "image" : "raw";
       const uploadUrl = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${resourceType}/upload`;
-
       const formData = new FormData();
       formData.append("file", file);
       formData.append("upload_preset", UPLOAD_PRESET);
-
       setUploadProgress(30);
       const response = await fetch(uploadUrl, { method: "POST", body: formData });
       setUploadProgress(80);
-
       if (!response.ok) {
         const err = await response.json();
         throw new Error(err.error?.message || "Upload failed");
       }
-
       const data = await response.json();
-      const url = data.secure_url;
       setUploadProgress(100);
-
       await addDoc(collection(db, "users", uid, "topics", topicId, "resources"), {
         type: isImage ? "image" : isPdf ? "pdf" : "file",
-        fileUrl: url,
+        fileUrl: data.secure_url,
         fileName: file.name,
         fileSize: file.size,
+        isStarred: false,
+        isPinned: false,
         createdAt: serverTimestamp(),
       });
       await updateTopicMeta(isImage ? "📷 Image" : "📄 " + file.name);
     } catch (err) {
       console.error("Upload failed:", err);
-      alert("Upload failed: " + err.message);
+      didFail = true;
     }
     setUploading(false);
+    if (didFail) alert("Upload failed. Please try again.");
+  };
+
+  const deleteResource = async (resId) => {
+    await deleteDoc(doc(db, "users", uid, "topics", topicId, "resources", resId));
+    await updateDoc(doc(db, "users", uid, "topics", topicId), {
+      resourceCount: increment(-1),
+      updatedAt: serverTimestamp(),
+    });
+  };
+
+  const toggleStar = async (res) => {
+    await updateDoc(doc(db, "users", uid, "topics", topicId, "resources", res.id), {
+      isStarred: !res.isStarred,
+    });
+  };
+
+  const togglePin = async (res) => {
+    await updateDoc(doc(db, "users", uid, "topics", topicId, "resources", res.id), {
+      isPinned: !res.isPinned,
+    });
   };
 
   const handlePaste = (e) => {
@@ -154,12 +252,13 @@ export default function Topic() {
     if (file) handleFile(file);
   };
 
+  const sortedResources = [
+    ...resources.filter(r => r.isPinned),
+    ...resources.filter(r => !r.isPinned)
+  ];
+
   return (
-    <div
-      className="topic-page"
-      onDrop={handleDrop}
-      onDragOver={e => e.preventDefault()}
-    >
+    <div className="topic-page" onDrop={handleDrop} onDragOver={e => e.preventDefault()}>
       <div className="topic-header">
         <button className="btn-icon" onClick={() => navigate("/")}>
           <svg viewBox="0 0 24 24" style={{width:20,height:20,stroke:"currentColor",fill:"none",strokeWidth:2,strokeLinecap:"round"}}>
@@ -173,7 +272,7 @@ export default function Topic() {
           <p>{decodeURIComponent(topicName || "Topic")}</p>
           <span>{resources.length} resources</span>
         </div>
-        <button className="btn-icon">
+        <button className="btn-icon" onClick={() => navigate(`/topic-info/${topicId}/${topicName}/${topicEmoji}/${topicBg}`)}>
           <svg viewBox="0 0 24 24" style={{width:20,height:20,stroke:"currentColor",fill:"none",strokeWidth:2,strokeLinecap:"round"}}>
             <circle cx="12" cy="12" r="1"/>
             <circle cx="19" cy="12" r="1"/>
@@ -183,14 +282,22 @@ export default function Topic() {
       </div>
 
       <div className="msg-feed">
-        {resources.length === 0 && (
+        {sortedResources.length === 0 && (
           <div className="empty-chat">
             <span>📂</span>
             <p>Save anything here</p>
             <small>Text, links, images, PDFs — paste or attach</small>
           </div>
         )}
-        {resources.map(r => <ResourceBubble key={r.id} res={r} />)}
+        {sortedResources.map(r => (
+          <ResourceBubble
+            key={r.id}
+            res={r}
+            onDelete={deleteResource}
+            onStar={toggleStar}
+            onPin={togglePin}
+          />
+        ))}
         {uploading && (
           <div className="bubble bubble-text" style={{ opacity: 0.7 }}>
             <p>Uploading... {uploadProgress}%</p>
