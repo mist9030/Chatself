@@ -6,6 +6,8 @@ import Auth from "./pages/Auth";
 import Home from "./pages/Home";
 import Topic from "./pages/Topic";
 import Search from "./pages/Search";
+import Starred from "./pages/Starred";
+
 import "./App.css";
 
 export default function App() {
@@ -34,6 +36,7 @@ export default function App() {
         <Route path="/topic/:topicId/:topicName/:topicEmoji/:topicBg" element={user ? <Topic /> : <Navigate to="/" />} />
         <Route path="*" element={<Navigate to="/" />} />
         <Route path="/search" element={user ? <Search /> : <Navigate to="/" />} />
+        <Route path="/starred" element={user ? <Starred /> : <Navigate to="/" />} />
       </Routes>
     </BrowserRouter>
   );

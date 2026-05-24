@@ -167,12 +167,12 @@ export default function Home({ user }) {
           </svg>
           Topics
         </button>
-        <button className="nav-item">
-          <svg viewBox="0 0 24 24" style={{width:22,height:22,stroke:"currentColor",fill:"none",strokeWidth:1.8,strokeLinecap:"round"}}>
-            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
-          </svg>
-          Starred
-        </button>
+        <button className="nav-item" onClick={() => navigate("/starred")}>
+  <svg viewBox="0 0 24 24" style={{width:22,height:22,stroke:"currentColor",fill:"none",strokeWidth:1.8,strokeLinecap:"round"}}>
+    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+  </svg>
+  Starred
+</button>
         <button className="nav-item" onClick={() => navigate("/search")}>
           <svg viewBox="0 0 24 24" style={{width:22,height:22,stroke:"currentColor",fill:"none",strokeWidth:1.8,strokeLinecap:"round"}}>
             <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>

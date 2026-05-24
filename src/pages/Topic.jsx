@@ -23,18 +23,31 @@ function ResourceBubble({ res, onDelete, onStar, onPin }) {
   };
   const endPress = () => clearTimeout(pressTimer.current);
 
+  const openFile = (url, fileName, type) => {
+  if (!url) return;
+  // সব file-এর জন্য download করবো
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName || "file";
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+};
+
   const content = () => {
     if (res.type === "text") return (
       <div className="bubble-text"><p>{res.content}</p></div>
     );
     if (res.type === "image") return (
       <div className="bubble-img">
-        <img src={res.fileUrl} alt="" onClick={() => window.open(res.fileUrl)} />
+        <img src={res.fileUrl} alt="" onClick={() => openFile(res.fileUrl)} />
       </div>
     );
     if (res.type === "pdf" || res.type === "file") return (
-      <div className="bubble-file" onClick={() => window.open(res.fileUrl)}>
-        <div className="file-icon">📄</div>
+      <div className="bubble-file" onClick={() => openFile(res.fileUrl, res.fileName, res.type)}>
+        <div className="file-icon">{res.type === "pdf" ? "📕" : "📄"}</div>
         <div className="file-info">
           <p>{res.fileName}</p>
           <span>{res.fileSize ? (res.fileSize / 1024 / 1024).toFixed(1) + " MB" : ""} · tap to open</span>
@@ -42,7 +55,7 @@ function ResourceBubble({ res, onDelete, onStar, onPin }) {
       </div>
     );
     if (res.type === "link") return (
-      <div className="bubble-link" onClick={() => window.open(res.content, "_blank")}>
+      <div className="bubble-link" onClick={() => openFile(res.content)}>
         <div className="link-icon">🔗</div>
         <div className="link-info">
           <p>{res.content}</p>
@@ -62,7 +75,7 @@ function ResourceBubble({ res, onDelete, onStar, onPin }) {
         onTouchEnd={endPress}
         onTouchMove={endPress}
       >
-        <div style={{ display: "flex", gap: 6, marginBottom: res.isStarred || res.isPinned ? 4 : 0 }}>
+        <div style={{ display: "flex", gap: 6, marginBottom: (res.isStarred || res.isPinned) ? 4 : 0 }}>
           {res.isPinned && <span className="star-badge">📌 Pinned</span>}
           {res.isStarred && <span className="star-badge">⭐</span>}
         </div>
@@ -82,14 +95,17 @@ function ResourceBubble({ res, onDelete, onStar, onPin }) {
               </p>
             </div>
             <div className="menu-list">
+
               <div className="menu-item" onClick={() => { onStar(res); setShowMenu(false); }}>
                 <span>{res.isStarred ? "💔" : "⭐"}</span>
                 {res.isStarred ? "Remove star" : "Star this"}
               </div>
+
               <div className="menu-item" onClick={() => { onPin(res); setShowMenu(false); }}>
                 <span>📌</span>
                 {res.isPinned ? "Unpin" : "Pin to top"}
               </div>
+
               {(res.type === "text" || res.type === "link") && (
                 <div className="menu-item" onClick={() => {
                   navigator.clipboard.writeText(res.content);
@@ -99,19 +115,32 @@ function ResourceBubble({ res, onDelete, onStar, onPin }) {
                   <span>📋</span> Copy text
                 </div>
               )}
+
               {res.fileUrl && (
-                <div className="menu-item" onClick={() => { window.open(res.fileUrl); setShowMenu(false); }}>
-                  <span>📥</span> Open / Download
+                <div className="menu-item" onClick={() => {
+                  navigator.clipboard.writeText(res.fileUrl);
+                  setShowMenu(false);
+                  alert("File link copied!");
+                }}>
+                  <span>🔗</span> Copy file link
                 </div>
               )}
+
+              {res.fileUrl && (
+               <div className="menu-item" onClick={() => { openFile(res.fileUrl, res.fileName, res.type); setShowMenu(false); }}>                  <span>📥</span> Open / Download
+                </div>
+              )}
+
               {res.type === "link" && (
-                <div className="menu-item" onClick={() => { window.open(res.content, "_blank"); setShowMenu(false); }}>
+                <div className="menu-item" onClick={() => { openFile(res.content); setShowMenu(false); }}>
                   <span>🌐</span> Open link
                 </div>
               )}
+
               <div className="menu-item menu-danger" onClick={() => { onDelete(res.id); setShowMenu(false); }}>
                 <span>🗑️</span> Delete
               </div>
+
             </div>
           </div>
         </div>
@@ -182,11 +211,12 @@ export default function Topic() {
     try {
       const isImage = file.type.startsWith("image/");
       const isPdf = file.type === "application/pdf";
-      const resourceType = isImage ? "image" : "raw";
-      const uploadUrl = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${resourceType}/upload`;
+    const resourceType = isImage ? "image" : "raw";
+const uploadUrl = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${resourceType}/upload`;
       const formData = new FormData();
       formData.append("file", file);
       formData.append("upload_preset", UPLOAD_PRESET);
+      if (!isImage) formData.append("resource_type", "raw");
       setUploadProgress(30);
       const response = await fetch(uploadUrl, { method: "POST", body: formData });
       setUploadProgress(80);
@@ -299,9 +329,9 @@ export default function Topic() {
           />
         ))}
         {uploading && (
-          <div className="bubble bubble-text" style={{ opacity: 0.7 }}>
-            <p>Uploading... {uploadProgress}%</p>
-            <div style={{height:3,background:"#e0e0e0",borderRadius:2,marginTop:6}}>
+          <div className="bubble" style={{ opacity: 0.7, alignSelf: "flex-end" }}>
+            <p style={{ fontSize: 13, color: "#111" }}>Uploading... {uploadProgress}%</p>
+            <div style={{height:3,background:"#e0e0e0",borderRadius:2,marginTop:6,width:160}}>
               <div style={{height:"100%",width:`${uploadProgress}%`,background:"#25D366",borderRadius:2,transition:"width 0.3s"}}/>
             </div>
           </div>
