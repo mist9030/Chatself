@@ -1,0 +1,40 @@
+import { useEffect, useState } from "react";
+import { onAuthStateChanged } from "firebase/auth";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { auth } from "./firebase";
+import Auth from "./pages/Auth";
+import Home from "./pages/Home";
+import Topic from "./pages/Topic";
+import Search from "./pages/Search";
+import "./App.css";
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setUser(u);
+      setLoading(false);
+    });
+    return () => unsub();
+  }, []);
+
+  if (loading) return (
+    <div className="splash">
+      <div className="splash-logo">💬</div>
+      <p className="splash-name">Chatself</p>
+    </div>
+  );
+
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={user ? <Home user={user} /> : <Auth />} />
+        <Route path="/topic/:topicId/:topicName/:topicEmoji/:topicBg" element={user ? <Topic /> : <Navigate to="/" />} />
+        <Route path="*" element={<Navigate to="/" />} />
+        <Route path="/search" element={user ? <Search /> : <Navigate to="/" />} />
+      </Routes>
+    </BrowserRouter>
+  );
+}
