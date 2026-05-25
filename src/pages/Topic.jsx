@@ -5,6 +5,7 @@ import {
   serverTimestamp, doc, updateDoc, increment, deleteDoc
 } from "firebase/firestore";
 import { auth, db } from "../firebase";
+import { getLinkPreview } from "../lib/linkPreview";
 
 const CLOUD_NAME = "di0hvyxcl";
 const UPLOAD_PRESET = "chatself_uploads";
@@ -23,18 +24,17 @@ function ResourceBubble({ res, onDelete, onStar, onPin }) {
   };
   const endPress = () => clearTimeout(pressTimer.current);
 
-  const openFile = (url, fileName, type) => {
-  if (!url) return;
-  // সব file-এর জন্য download করবো
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = fileName || "file";
-  a.target = "_blank";
-  a.rel = "noopener noreferrer";
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-};
+  const openFile = (url, fileName) => {
+    if (!url) return;
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName || "file";
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
 
   const content = () => {
     if (res.type === "text") return (
@@ -42,11 +42,11 @@ function ResourceBubble({ res, onDelete, onStar, onPin }) {
     );
     if (res.type === "image") return (
       <div className="bubble-img">
-        <img src={res.fileUrl} alt="" onClick={() => openFile(res.fileUrl)} />
+        <img src={res.fileUrl} alt="" onClick={() => window.open(res.fileUrl, "_blank")} />
       </div>
     );
     if (res.type === "pdf" || res.type === "file") return (
-      <div className="bubble-file" onClick={() => openFile(res.fileUrl, res.fileName, res.type)}>
+      <div className="bubble-file" onClick={() => openFile(res.fileUrl, res.fileName)}>
         <div className="file-icon">{res.type === "pdf" ? "📕" : "📄"}</div>
         <div className="file-info">
           <p>{res.fileName}</p>
@@ -55,11 +55,30 @@ function ResourceBubble({ res, onDelete, onStar, onPin }) {
       </div>
     );
     if (res.type === "link") return (
-      <div className="bubble-link" onClick={() => openFile(res.content)}>
-        <div className="link-icon">🔗</div>
-        <div className="link-info">
-          <p>{res.content}</p>
-          <span>tap to open</span>
+      <div className="bubble-link" onClick={() => window.open(res.content, "_blank")}>
+        {res.linkImage ? (
+          <img
+            src={res.linkImage}
+            alt=""
+            style={{ width: "100%", maxHeight: 140, objectFit: "cover", borderRadius: 8, marginBottom: 8 }}
+            onError={e => e.target.style.display = "none"}
+          />
+        ) : null}
+        <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+          <div className="link-icon">🔗</div>
+          <div className="link-info">
+            <p style={{ fontWeight: 500, color: "var(--text)", fontSize: 13 }}>
+              {res.linkTitle || res.content}
+            </p>
+            {res.linkDescription && (
+              <p style={{ fontSize: 11, color: "var(--text3)", marginTop: 2, lineHeight: 1.4 }}>
+                {res.linkDescription.slice(0, 80)}
+              </p>
+            )}
+            <p style={{ fontSize: 11, color: "var(--green)", marginTop: 3 }}>
+              {res.linkDomain || res.content.slice(0, 40)}
+            </p>
+          </div>
         </div>
       </div>
     );
@@ -87,25 +106,22 @@ function ResourceBubble({ res, onDelete, onStar, onPin }) {
         <div className="modal-overlay" onClick={() => setShowMenu(false)}>
           <div className="modal-sheet" onClick={e => e.stopPropagation()}>
             <div className="modal-handle" />
-            <div style={{ padding: "0 4px 10px", borderBottom: "1px solid #f0f0f0", marginBottom: 6 }}>
-              <p style={{ fontSize: 13, color: "#888", textAlign: "center" }}>
+            <div style={{ padding: "0 4px 10px", borderBottom: "1px solid var(--border)", marginBottom: 6 }}>
+              <p style={{ fontSize: 13, color: "var(--text3)", textAlign: "center" }}>
                 {res.type === "text" || res.type === "link"
                   ? (res.content?.slice(0, 40) + (res.content?.length > 40 ? "..." : ""))
                   : res.fileName || "Resource"}
               </p>
             </div>
             <div className="menu-list">
-
               <div className="menu-item" onClick={() => { onStar(res); setShowMenu(false); }}>
                 <span>{res.isStarred ? "💔" : "⭐"}</span>
                 {res.isStarred ? "Remove star" : "Star this"}
               </div>
-
               <div className="menu-item" onClick={() => { onPin(res); setShowMenu(false); }}>
                 <span>📌</span>
                 {res.isPinned ? "Unpin" : "Pin to top"}
               </div>
-
               {(res.type === "text" || res.type === "link") && (
                 <div className="menu-item" onClick={() => {
                   navigator.clipboard.writeText(res.content);
@@ -115,32 +131,28 @@ function ResourceBubble({ res, onDelete, onStar, onPin }) {
                   <span>📋</span> Copy text
                 </div>
               )}
-
               {res.fileUrl && (
                 <div className="menu-item" onClick={() => {
                   navigator.clipboard.writeText(res.fileUrl);
                   setShowMenu(false);
-                  alert("File link copied!");
+                  alert("Link copied!");
                 }}>
                   <span>🔗</span> Copy file link
                 </div>
               )}
-
               {res.fileUrl && (
-               <div className="menu-item" onClick={() => { openFile(res.fileUrl, res.fileName, res.type); setShowMenu(false); }}>                  <span>📥</span> Open / Download
+                <div className="menu-item" onClick={() => { openFile(res.fileUrl, res.fileName); setShowMenu(false); }}>
+                  <span>📥</span> Open / Download
                 </div>
               )}
-
               {res.type === "link" && (
-                <div className="menu-item" onClick={() => { openFile(res.content); setShowMenu(false); }}>
+                <div className="menu-item" onClick={() => { window.open(res.content, "_blank"); setShowMenu(false); }}>
                   <span>🌐</span> Open link
                 </div>
               )}
-
               <div className="menu-item menu-danger" onClick={() => { onDelete(res.id); setShowMenu(false); }}>
                 <span>🗑️</span> Delete
               </div>
-
             </div>
           </div>
         </div>
@@ -193,14 +205,40 @@ export default function Topic() {
     const t = text.trim();
     setText("");
     const isLink = t.startsWith("http://") || t.startsWith("https://");
-    await addDoc(collection(db, "users", uid, "topics", topicId, "resources"), {
-      type: isLink ? "link" : "text",
-      content: t,
-      isStarred: false,
-      isPinned: false,
-      createdAt: serverTimestamp(),
-    });
-    await updateTopicMeta(isLink ? "🔗 " + t.slice(0, 40) : t.slice(0, 50));
+
+    if (isLink) {
+      const docRef = await addDoc(collection(db, "users", uid, "topics", topicId, "resources"), {
+        type: "link",
+        content: t,
+        linkTitle: t,
+        linkDescription: "",
+        linkImage: "",
+        linkDomain: new URL(t).hostname.replace("www.", ""),
+        isStarred: false,
+        isPinned: false,
+        createdAt: serverTimestamp(),
+      });
+      await updateTopicMeta("🔗 " + t.slice(0, 40));
+      getLinkPreview(t).then(preview => {
+        if (preview) {
+          updateDoc(doc(db, "users", uid, "topics", topicId, "resources", docRef.id), {
+            linkTitle: preview.title || t,
+            linkDescription: preview.description || "",
+            linkImage: preview.image || "",
+            linkDomain: preview.domain || "",
+          });
+        }
+      }).catch(() => {});
+    } else {
+      await addDoc(collection(db, "users", uid, "topics", topicId, "resources"), {
+        type: "text",
+        content: t,
+        isStarred: false,
+        isPinned: false,
+        createdAt: serverTimestamp(),
+      });
+      await updateTopicMeta(t.slice(0, 50));
+    }
   };
 
   const handleFile = async (file) => {
@@ -211,12 +249,11 @@ export default function Topic() {
     try {
       const isImage = file.type.startsWith("image/");
       const isPdf = file.type === "application/pdf";
-    const resourceType = isImage ? "image" : "raw";
-const uploadUrl = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${resourceType}/upload`;
+      const resourceType = isImage ? "image" : "raw";
+      const uploadUrl = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${resourceType}/upload`;
       const formData = new FormData();
       formData.append("file", file);
       formData.append("upload_preset", UPLOAD_PRESET);
-      if (!isImage) formData.append("resource_type", "raw");
       setUploadProgress(30);
       const response = await fetch(uploadUrl, { method: "POST", body: formData });
       setUploadProgress(80);
@@ -287,9 +324,15 @@ const uploadUrl = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${resourceType}
     ...resources.filter(r => !r.isPinned)
   ];
 
+  const goToInfo = () => navigate(
+    `/topic-info/${topicId}/${encodeURIComponent(decodeURIComponent(topicName))}/${encodeURIComponent(decodeURIComponent(topicEmoji))}/${encodeURIComponent(decodeURIComponent(topicBg))}`
+  );
+
   return (
     <div className="topic-page" onDrop={handleDrop} onDragOver={e => e.preventDefault()}>
-      <div className="topic-header" style={{ cursor: "pointer" }} onClick={() => navigate(`/topic-info/${topicId}/${encodeURIComponent(decodeURIComponent(topicName))}/${encodeURIComponent(decodeURIComponent(topicEmoji))}/${encodeURIComponent(decodeURIComponent(topicBg))}`)}>        <button className="btn-icon" onClick={e => { e.stopPropagation(); navigate("/"); }}>          <svg viewBox="0 0 24 24" style={{width:20,height:20,stroke:"currentColor",fill:"none",strokeWidth:2,strokeLinecap:"round"}}>
+      <div className="topic-header" style={{ cursor: "pointer" }} onClick={goToInfo}>
+        <button className="btn-icon" onClick={e => { e.stopPropagation(); navigate("/"); }}>
+          <svg viewBox="0 0 24 24" style={{width:20,height:20,stroke:"currentColor",fill:"none",strokeWidth:2,strokeLinecap:"round"}}>
             <polyline points="15 18 9 12 15 6"/>
           </svg>
         </button>
@@ -300,7 +343,7 @@ const uploadUrl = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${resourceType}
           <p>{decodeURIComponent(topicName || "Topic")}</p>
           <span>{resources.length} resources</span>
         </div>
-        <button className="btn-icon" onClick={e => { e.stopPropagation(); navigate(`/topic-info/${topicId}/${encodeURIComponent(decodeURIComponent(topicName))}/${encodeURIComponent(decodeURIComponent(topicEmoji))}/${encodeURIComponent(decodeURIComponent(topicBg))}`); }}>
+        <button className="btn-icon" onClick={e => { e.stopPropagation(); goToInfo(); }}>
           <svg viewBox="0 0 24 24" style={{width:20,height:20,stroke:"currentColor",fill:"none",strokeWidth:2,strokeLinecap:"round"}}>
             <circle cx="12" cy="12" r="1"/>
             <circle cx="19" cy="12" r="1"/>
@@ -328,9 +371,9 @@ const uploadUrl = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${resourceType}
         ))}
         {uploading && (
           <div className="bubble" style={{ opacity: 0.7, alignSelf: "flex-end" }}>
-            <p style={{ fontSize: 13, color: "#111" }}>Uploading... {uploadProgress}%</p>
-            <div style={{height:3,background:"#e0e0e0",borderRadius:2,marginTop:6,width:160}}>
-              <div style={{height:"100%",width:`${uploadProgress}%`,background:"#25D366",borderRadius:2,transition:"width 0.3s"}}/>
+            <p style={{ fontSize: 13, color: "var(--text)" }}>Uploading... {uploadProgress}%</p>
+            <div style={{height:3,background:"var(--border)",borderRadius:2,marginTop:6,width:160}}>
+              <div style={{height:"100%",width:`${uploadProgress}%`,background:"var(--green)",borderRadius:2,transition:"width 0.3s"}}/>
             </div>
           </div>
         )}

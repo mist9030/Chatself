@@ -184,9 +184,9 @@ body {
 .file-info p { font-size: 13px; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 160px; }
 .file-info span { font-size: 11px; color: var(--text3); }
 
-.bubble-link { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
-.link-icon { font-size: 22px; flex-shrink: 0; margin-top: 2px; }
-.link-info p { font-size: 13px; color: #1a73e8; word-break: break-all; }
+.bubble-link { display: flex; flex-direction: column; cursor: pointer; min-width: 180px; }
+.link-icon { font-size: 18px; flex-shrink: 0; }
+.link-info p { font-size: 13px; color: var(--text); word-break: break-all; }
 .link-info span { font-size: 11px; color: var(--text3); }
 
 /* ── Chat input ── */
