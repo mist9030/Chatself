@@ -289,9 +289,7 @@ const uploadUrl = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${resourceType}
 
   return (
     <div className="topic-page" onDrop={handleDrop} onDragOver={e => e.preventDefault()}>
-      <div className="topic-header">
-        <button className="btn-icon" onClick={() => navigate("/")}>
-          <svg viewBox="0 0 24 24" style={{width:20,height:20,stroke:"currentColor",fill:"none",strokeWidth:2,strokeLinecap:"round"}}>
+      <div className="topic-header" style={{ cursor: "pointer" }} onClick={() => navigate(`/topic-info/${topicId}/${encodeURIComponent(decodeURIComponent(topicName))}/${encodeURIComponent(decodeURIComponent(topicEmoji))}/${encodeURIComponent(decodeURIComponent(topicBg))}`)}>        <button className="btn-icon" onClick={e => { e.stopPropagation(); navigate("/"); }}>          <svg viewBox="0 0 24 24" style={{width:20,height:20,stroke:"currentColor",fill:"none",strokeWidth:2,strokeLinecap:"round"}}>
             <polyline points="15 18 9 12 15 6"/>
           </svg>
         </button>
@@ -302,7 +300,7 @@ const uploadUrl = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${resourceType}
           <p>{decodeURIComponent(topicName || "Topic")}</p>
           <span>{resources.length} resources</span>
         </div>
-        <button className="btn-icon" onClick={() => navigate(`/topic-info/${topicId}/${topicName}/${topicEmoji}/${topicBg}`)}>
+        <button className="btn-icon" onClick={e => { e.stopPropagation(); navigate(`/topic-info/${topicId}/${encodeURIComponent(decodeURIComponent(topicName))}/${encodeURIComponent(decodeURIComponent(topicEmoji))}/${encodeURIComponent(decodeURIComponent(topicBg))}`); }}>
           <svg viewBox="0 0 24 24" style={{width:20,height:20,stroke:"currentColor",fill:"none",strokeWidth:2,strokeLinecap:"round"}}>
             <circle cx="12" cy="12" r="1"/>
             <circle cx="19" cy="12" r="1"/>
