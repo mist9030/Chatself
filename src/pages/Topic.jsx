@@ -21,8 +21,14 @@ function ResourceBubble({ res, onDelete, onStar, onPin, onEdit, onTag, onRemoveT
   const [editText, setEditText] = useState("");
   const pressTimer = useRef(null);
 
-  const startPress = () => { pressTimer.current = setTimeout(() => setShowMenu(true), 500); };
-  const endPress = () => clearTimeout(pressTimer.current);
+  const startPress = (e) => {
+    if (e.target.tagName === "IMG" || e.target.tagName === "A") return;
+    pressTimer.current = setTimeout(() => setShowMenu(true), 600);
+  };
+  const endPress = () => {
+    clearTimeout(pressTimer.current);
+    pressTimer.current = null;
+  };
 
   const openFile = (url, fileName) => {
     if (!url) return;
@@ -187,7 +193,8 @@ export default function Topic() {
         isFirstLoad.current = false;
       } else {
         const hasNew = snap.docChanges().some(c => c.type === "added");
-        if (hasNew) setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
+        const hasModified = snap.docChanges().some(c => c.type === "modified");
+        if (hasNew && !hasModified) setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
       }
     });
     return () => unsub();
@@ -328,6 +335,24 @@ export default function Topic() {
               {tag}
             </span>
           ))}
+        </div>
+      )}
+
+      {resources.filter(r => r.isPinned).length > 0 && (
+        <div style={{
+          background: "var(--bg2)", padding: "8px 14px",
+          cursor: "pointer", borderBottom: "1px solid var(--border)",
+          flexShrink: 0
+        }} onClick={() => {
+          const pinned = resources.filter(r => r.isPinned);
+          alert(pinned.map(r => r.content || r.fileName || "Resource").join("\n"));
+        }}>
+          <p style={{ fontSize: 12, color: "var(--text3)", marginBottom: 2 }}>
+            📌 {resources.filter(r => r.isPinned).length} pinned message{resources.filter(r => r.isPinned).length > 1 ? "s" : ""}
+          </p>
+          <p style={{ fontSize: 13, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {resources.filter(r => r.isPinned)[0]?.content || resources.filter(r => r.isPinned)[0]?.fileName || ""}
+          </p>
         </div>
       )}
 
