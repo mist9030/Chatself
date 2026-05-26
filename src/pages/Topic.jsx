@@ -15,33 +15,25 @@ function timeStr(ts) {
   return ts.toDate().toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" });
 }
 
-function ResourceBubble({ res, onDelete, onStar, onPin, onEdit }) {
+function ResourceBubble({ res, onDelete, onStar, onPin, onEdit, onTag, onRemoveTag }) {
   const [showMenu, setShowMenu] = useState(false);
   const [editModal, setEditModal] = useState(false);
   const [editText, setEditText] = useState("");
   const pressTimer = useRef(null);
 
-  const startPress = () => {
-    pressTimer.current = setTimeout(() => setShowMenu(true), 500);
-  };
+  const startPress = () => { pressTimer.current = setTimeout(() => setShowMenu(true), 500); };
   const endPress = () => clearTimeout(pressTimer.current);
 
   const openFile = (url, fileName) => {
     if (!url) return;
     const a = document.createElement("a");
-    a.href = url;
-    a.download = fileName || "file";
-    a.target = "_blank";
-    a.rel = "noopener noreferrer";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    a.href = url; a.download = fileName || "file";
+    a.target = "_blank"; a.rel = "noopener noreferrer";
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
   };
 
   const content = () => {
-    if (res.type === "text") return (
-      <div className="bubble-text"><p>{res.content}</p></div>
-    );
+    if (res.type === "text") return <div className="bubble-text"><p>{res.content}</p></div>;
     if (res.type === "image") return (
       <div className="bubble-img">
         <img src={res.fileUrl} alt="" onClick={() => window.open(res.fileUrl, "_blank")} />
@@ -58,28 +50,13 @@ function ResourceBubble({ res, onDelete, onStar, onPin, onEdit }) {
     );
     if (res.type === "link") return (
       <div className="bubble-link" onClick={() => window.open(res.content, "_blank")}>
-        {res.linkImage ? (
-          <img
-            src={res.linkImage}
-            alt=""
-            style={{ width: "100%", maxHeight: 140, objectFit: "cover", borderRadius: 8, marginBottom: 8 }}
-            onError={e => e.target.style.display = "none"}
-          />
-        ) : null}
+        {res.linkImage && <img src={res.linkImage} alt="" style={{ width: "100%", maxHeight: 140, objectFit: "cover", borderRadius: 8, marginBottom: 8 }} onError={e => e.target.style.display = "none"} />}
         <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
           <div className="link-icon">🔗</div>
           <div className="link-info">
-            <p style={{ fontWeight: 500, color: "var(--text)", fontSize: 13 }}>
-              {res.linkTitle || res.content}
-            </p>
-            {res.linkDescription && (
-              <p style={{ fontSize: 11, color: "var(--text3)", marginTop: 2, lineHeight: 1.4 }}>
-                {res.linkDescription.slice(0, 80)}
-              </p>
-            )}
-            <p style={{ fontSize: 11, color: "var(--green)", marginTop: 3 }}>
-              {res.linkDomain || res.content.slice(0, 40)}
-            </p>
+            <p style={{ fontWeight: 500, color: "var(--text)", fontSize: 13 }}>{res.linkTitle || res.content}</p>
+            {res.linkDescription && <p style={{ fontSize: 11, color: "var(--text3)", marginTop: 2, lineHeight: 1.4 }}>{res.linkDescription.slice(0, 80)}</p>}
+            <p style={{ fontSize: 11, color: "var(--green)", marginTop: 3 }}>{res.linkDomain || res.content.slice(0, 40)}</p>
           </div>
         </div>
       </div>
@@ -92,15 +69,23 @@ function ResourceBubble({ res, onDelete, onStar, onPin, onEdit }) {
       <div
         className={`bubble${res.isStarred ? " bubble-starred" : ""}${res.isPinned ? " bubble-pinned" : ""}`}
         onContextMenu={e => { e.preventDefault(); setShowMenu(true); }}
-        onTouchStart={startPress}
-        onTouchEnd={endPress}
-        onTouchMove={endPress}
+        onTouchStart={startPress} onTouchEnd={endPress} onTouchMove={endPress}
       >
         <div style={{ display: "flex", gap: 6, marginBottom: (res.isStarred || res.isPinned) ? 4 : 0 }}>
           {res.isPinned && <span className="star-badge">📌 Pinned</span>}
           {res.isStarred && <span className="star-badge">⭐</span>}
         </div>
         {content()}
+        {res.tags?.length > 0 && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 6 }}>
+            {res.tags.map(tag => (
+              <span key={tag} onClick={e => { e.stopPropagation(); onRemoveTag(res.id, tag); }}
+                style={{ fontSize: 11, padding: "2px 8px", background: "var(--bg2)", color: "var(--green)", borderRadius: 10, cursor: "pointer", border: "1px solid var(--green)" }}>
+                {tag}
+              </span>
+            ))}
+          </div>
+        )}
         <span className="bubble-time">{timeStr(res.createdAt)}</span>
       </div>
 
@@ -110,44 +95,35 @@ function ResourceBubble({ res, onDelete, onStar, onPin, onEdit }) {
             <div className="modal-handle" />
             <div style={{ padding: "0 4px 10px", borderBottom: "1px solid var(--border)", marginBottom: 6 }}>
               <p style={{ fontSize: 13, color: "var(--text3)", textAlign: "center" }}>
-                {res.type === "text" || res.type === "link"
-                  ? (res.content?.slice(0, 40) + (res.content?.length > 40 ? "..." : ""))
-                  : res.fileName || "Resource"}
+                {res.type === "text" || res.type === "link" ? (res.content?.slice(0, 40) + (res.content?.length > 40 ? "..." : "")) : res.fileName || "Resource"}
               </p>
             </div>
             <div className="menu-list">
               {(res.type === "text" || res.type === "link") && (
-                <div className="menu-item" onClick={() => {
-                  setEditText(res.content);
-                  setEditModal(true);
-                  setShowMenu(false);
-                }}>
+                <div className="menu-item" onClick={() => { setEditText(res.content); setEditModal(true); setShowMenu(false); }}>
                   <span>✏️</span> Edit
                 </div>
               )}
+              <div className="menu-item" onClick={() => {
+                const tag = prompt("Add tag (e.g. Exam, Important)");
+                if (tag?.trim()) onTag(res.id, tag.trim().startsWith("#") ? tag.trim() : "#" + tag.trim());
+                setShowMenu(false);
+              }}>
+                <span>🏷️</span> Add tag
+              </div>
               <div className="menu-item" onClick={() => { onStar(res); setShowMenu(false); }}>
-                <span>{res.isStarred ? "💔" : "⭐"}</span>
-                {res.isStarred ? "Remove star" : "Star this"}
+                <span>{res.isStarred ? "💔" : "⭐"}</span> {res.isStarred ? "Remove star" : "Star this"}
               </div>
               <div className="menu-item" onClick={() => { onPin(res); setShowMenu(false); }}>
-                <span>📌</span>
-                {res.isPinned ? "Unpin" : "Pin to top"}
+                <span>📌</span> {res.isPinned ? "Unpin" : "Pin to top"}
               </div>
               {(res.type === "text" || res.type === "link") && (
-                <div className="menu-item" onClick={() => {
-                  navigator.clipboard.writeText(res.content);
-                  setShowMenu(false);
-                  alert("Copied!");
-                }}>
+                <div className="menu-item" onClick={() => { navigator.clipboard.writeText(res.content); setShowMenu(false); alert("Copied!"); }}>
                   <span>📋</span> Copy text
                 </div>
               )}
               {res.fileUrl && (
-                <div className="menu-item" onClick={() => {
-                  navigator.clipboard.writeText(res.fileUrl);
-                  setShowMenu(false);
-                  alert("Link copied!");
-                }}>
+                <div className="menu-item" onClick={() => { navigator.clipboard.writeText(res.fileUrl); setShowMenu(false); alert("Link copied!"); }}>
                   <span>🔗</span> Copy file link
                 </div>
               )}
@@ -174,24 +150,12 @@ function ResourceBubble({ res, onDelete, onStar, onPin, onEdit }) {
           <div className="modal-sheet" onClick={e => e.stopPropagation()}>
             <div className="modal-handle" />
             <div className="modal-title">Edit</div>
-            <textarea
-              className="modal-input"
-              value={editText}
-              onChange={e => setEditText(e.target.value)}
-              autoFocus
-              rows={4}
-              style={{ resize: "none", lineHeight: 1.5, fontFamily: "inherit" }}
-            />
+            <textarea className="modal-input" value={editText} onChange={e => setEditText(e.target.value)}
+              autoFocus rows={4} style={{ resize: "none", lineHeight: 1.5, fontFamily: "inherit" }} />
             <div className="modal-actions">
               <button className="btn-cancel" onClick={() => setEditModal(false)}>Cancel</button>
-              <button
-                className="btn-create"
-                disabled={!editText.trim()}
-                onClick={() => {
-                  onEdit(res.id, editText.trim());
-                  setEditModal(false);
-                }}
-              >Save</button>
+              <button className="btn-create" disabled={!editText.trim()}
+                onClick={() => { onEdit(res.id, editText.trim()); setEditModal(false); }}>Save</button>
             </div>
           </div>
         </div>
@@ -208,16 +172,14 @@ export default function Topic() {
   const [text, setText] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [activeTag, setActiveTag] = useState(null);
   const bottomRef = useRef(null);
   const fileInputRef = useRef(null);
   const isFirstLoad = useRef(true);
 
   useEffect(() => {
     isFirstLoad.current = true;
-    const q = query(
-      collection(db, "users", uid, "topics", topicId, "resources"),
-      orderBy("createdAt", "asc")
-    );
+    const q = query(collection(db, "users", uid, "topics", topicId, "resources"), orderBy("createdAt", "asc"));
     const unsub = onSnapshot(q, snap => {
       setResources(snap.docs.map(d => ({ id: d.id, ...d.data() })));
       if (isFirstLoad.current) {
@@ -233,48 +195,30 @@ export default function Topic() {
 
   const updateTopicMeta = async (preview) => {
     await updateDoc(doc(db, "users", uid, "topics", topicId), {
-      lastPreview: preview,
-      updatedAt: serverTimestamp(),
-      resourceCount: increment(1)
+      lastPreview: preview, updatedAt: serverTimestamp(), resourceCount: increment(1)
     });
   };
 
   const sendText = async () => {
     if (!text.trim()) return;
-    const t = text.trim();
-    setText("");
+    const t = text.trim(); setText("");
     const isLink = t.startsWith("http://") || t.startsWith("https://");
-
     if (isLink) {
       const docRef = await addDoc(collection(db, "users", uid, "topics", topicId, "resources"), {
-        type: "link",
-        content: t,
-        linkTitle: t,
-        linkDescription: "",
-        linkImage: "",
+        type: "link", content: t, linkTitle: t, linkDescription: "", linkImage: "",
         linkDomain: (() => { try { return new URL(t).hostname.replace("www.", ""); } catch { return ""; } })(),
-        isStarred: false,
-        isPinned: false,
-        createdAt: serverTimestamp(),
+        isStarred: false, isPinned: false, tags: [], createdAt: serverTimestamp(),
       });
       await updateTopicMeta("🔗 " + t.slice(0, 40));
       getLinkPreview(t).then(preview => {
-        if (preview) {
-          updateDoc(doc(db, "users", uid, "topics", topicId, "resources", docRef.id), {
-            linkTitle: preview.title || t,
-            linkDescription: preview.description || "",
-            linkImage: preview.image || "",
-            linkDomain: preview.domain || "",
-          });
-        }
+        if (preview) updateDoc(doc(db, "users", uid, "topics", topicId, "resources", docRef.id), {
+          linkTitle: preview.title || t, linkDescription: preview.description || "",
+          linkImage: preview.image || "", linkDomain: preview.domain || "",
+        });
       }).catch(() => {});
     } else {
       await addDoc(collection(db, "users", uid, "topics", topicId, "resources"), {
-        type: "text",
-        content: t,
-        isStarred: false,
-        isPinned: false,
-        createdAt: serverTimestamp(),
+        type: "text", content: t, isStarred: false, isPinned: false, tags: [], createdAt: serverTimestamp(),
       });
       await updateTopicMeta(t.slice(0, 50));
     }
@@ -282,8 +226,7 @@ export default function Topic() {
 
   const handleFile = async (file) => {
     if (!file) return;
-    setUploading(true);
-    setUploadProgress(0);
+    setUploading(true); setUploadProgress(0);
     let didFail = false;
     try {
       const isImage = file.type.startsWith("image/");
@@ -291,87 +234,68 @@ export default function Topic() {
       const resourceType = isImage ? "image" : "raw";
       const uploadUrl = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${resourceType}/upload`;
       const formData = new FormData();
-      formData.append("file", file);
-      formData.append("upload_preset", UPLOAD_PRESET);
+      formData.append("file", file); formData.append("upload_preset", UPLOAD_PRESET);
       setUploadProgress(30);
       const response = await fetch(uploadUrl, { method: "POST", body: formData });
       setUploadProgress(80);
-      if (!response.ok) {
-        const err = await response.json();
-        throw new Error(err.error?.message || "Upload failed");
-      }
-      const data = await response.json();
-      setUploadProgress(100);
+      if (!response.ok) { const err = await response.json(); throw new Error(err.error?.message || "Upload failed"); }
+      const data = await response.json(); setUploadProgress(100);
       await addDoc(collection(db, "users", uid, "topics", topicId, "resources"), {
         type: isImage ? "image" : isPdf ? "pdf" : "file",
-        fileUrl: data.secure_url,
-        fileName: file.name,
-        fileSize: file.size,
-        isStarred: false,
-        isPinned: false,
-        createdAt: serverTimestamp(),
+        fileUrl: data.secure_url, fileName: file.name, fileSize: file.size,
+        isStarred: false, isPinned: false, tags: [], createdAt: serverTimestamp(),
       });
       await updateTopicMeta(isImage ? "📷 Image" : "📄 " + file.name);
-    } catch (err) {
-      console.error("Upload failed:", err);
-      didFail = true;
-    }
+    } catch (err) { console.error("Upload failed:", err); didFail = true; }
     setUploading(false);
     if (didFail) alert("Upload failed. Please try again.");
   };
 
   const deleteResource = async (resId) => {
     await deleteDoc(doc(db, "users", uid, "topics", topicId, "resources", resId));
-    await updateDoc(doc(db, "users", uid, "topics", topicId), {
-      resourceCount: increment(-1),
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, "users", uid, "topics", topicId), { resourceCount: increment(-1), updatedAt: serverTimestamp() });
   };
 
   const toggleStar = async (res) => {
-    await updateDoc(doc(db, "users", uid, "topics", topicId, "resources", res.id), {
-      isStarred: !res.isStarred,
-    });
+    await updateDoc(doc(db, "users", uid, "topics", topicId, "resources", res.id), { isStarred: !res.isStarred });
   };
 
   const togglePin = async (res) => {
-    await updateDoc(doc(db, "users", uid, "topics", topicId, "resources", res.id), {
-      isPinned: !res.isPinned,
-    });
+    await updateDoc(doc(db, "users", uid, "topics", topicId, "resources", res.id), { isPinned: !res.isPinned });
   };
 
   const editResource = async (resId, newContent) => {
-    await updateDoc(doc(db, "users", uid, "topics", topicId, "resources", resId), {
-      content: newContent,
-    });
+    await updateDoc(doc(db, "users", uid, "topics", topicId, "resources", resId), { content: newContent });
+  };
+
+  const addTag = async (resId, tag) => {
+    const r = resources.find(r => r.id === resId);
+    const tags = r?.tags || [];
+    if (tags.includes(tag)) return;
+    await updateDoc(doc(db, "users", uid, "topics", topicId, "resources", resId), { tags: [...tags, tag] });
+  };
+
+  const removeTag = async (resId, tag) => {
+    const r = resources.find(r => r.id === resId);
+    const tags = (r?.tags || []).filter(t => t !== tag);
+    await updateDoc(doc(db, "users", uid, "topics", topicId, "resources", resId), { tags });
   };
 
   const handlePaste = (e) => {
     const items = e.clipboardData?.items;
     if (!items) return;
     for (const item of items) {
-      if (item.type.startsWith("image/")) {
-        e.preventDefault();
-        handleFile(item.getAsFile());
-        return;
-      }
+      if (item.type.startsWith("image/")) { e.preventDefault(); handleFile(item.getAsFile()); return; }
     }
   };
 
-  const handleDrop = (e) => {
-    e.preventDefault();
-    const file = e.dataTransfer.files[0];
-    if (file) handleFile(file);
-  };
+  const handleDrop = (e) => { e.preventDefault(); const file = e.dataTransfer.files[0]; if (file) handleFile(file); };
 
-  const sortedResources = [
-    ...resources.filter(r => r.isPinned),
-    ...resources.filter(r => !r.isPinned)
-  ];
+  const allTags = [...new Set(resources.flatMap(r => r.tags || []))];
+  const filtered = activeTag ? resources.filter(r => r.tags?.includes(activeTag)) : resources;
+  const sortedResources = [...filtered.filter(r => r.isPinned), ...filtered.filter(r => !r.isPinned)];
 
-  const goToInfo = () => navigate(
-    `/topic-info/${topicId}/${encodeURIComponent(decodeURIComponent(topicName))}/${encodeURIComponent(decodeURIComponent(topicEmoji))}/${encodeURIComponent(decodeURIComponent(topicBg))}`
-  );
+  const goToInfo = () => navigate(`/topic-info/${topicId}/${encodeURIComponent(decodeURIComponent(topicName))}/${encodeURIComponent(decodeURIComponent(topicEmoji))}/${encodeURIComponent(decodeURIComponent(topicBg))}`);
 
   return (
     <div className="topic-page" onDrop={handleDrop} onDragOver={e => e.preventDefault()}>
@@ -390,30 +314,33 @@ export default function Topic() {
         </div>
         <button className="btn-icon" onClick={e => { e.stopPropagation(); goToInfo(); }}>
           <svg viewBox="0 0 24 24" style={{width:20,height:20,stroke:"currentColor",fill:"none",strokeWidth:2,strokeLinecap:"round"}}>
-            <circle cx="12" cy="12" r="1"/>
-            <circle cx="19" cy="12" r="1"/>
-            <circle cx="5" cy="12" r="1"/>
+            <circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>
           </svg>
         </button>
       </div>
+
+      {allTags.length > 0 && (
+        <div style={{ display: "flex", gap: 6, padding: "6px 14px", overflowX: "auto", flexShrink: 0, background: "var(--bg)", borderBottom: "1px solid var(--border)" }}>
+          <span onClick={() => setActiveTag(null)} style={{ fontSize: 12, padding: "3px 10px", borderRadius: 10, cursor: "pointer", whiteSpace: "nowrap", background: !activeTag ? "var(--green)" : "var(--bg2)", color: !activeTag ? "#fff" : "var(--text3)", border: "1px solid var(--border)" }}>All</span>
+          {allTags.map(tag => (
+            <span key={tag} onClick={() => setActiveTag(activeTag === tag ? null : tag)}
+              style={{ fontSize: 12, padding: "3px 10px", borderRadius: 10, cursor: "pointer", whiteSpace: "nowrap", background: activeTag === tag ? "var(--green)" : "var(--bg2)", color: activeTag === tag ? "#fff" : "var(--green)", border: "1px solid var(--green)" }}>
+              {tag}
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="msg-feed">
         {sortedResources.length === 0 && (
           <div className="empty-chat">
             <span>📂</span>
-            <p>Save anything here</p>
-            <small>Text, links, images, PDFs — paste or attach</small>
+            <p>{activeTag ? `No resources with ${activeTag}` : "Save anything here"}</p>
+            <small>{!activeTag && "Text, links, images, PDFs — paste or attach"}</small>
           </div>
         )}
         {sortedResources.map(r => (
-          <ResourceBubble
-            key={r.id}
-            res={r}
-            onDelete={deleteResource}
-            onStar={toggleStar}
-            onPin={togglePin}
-            onEdit={editResource}
-          />
+          <ResourceBubble key={r.id} res={r} onDelete={deleteResource} onStar={toggleStar} onPin={togglePin} onEdit={editResource} onTag={addTag} onRemoveTag={removeTag} />
         ))}
         {uploading && (
           <div className="bubble" style={{ opacity: 0.7, alignSelf: "flex-end" }}>
@@ -432,27 +359,14 @@ export default function Topic() {
             <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
           </svg>
         </button>
-        <input
-          className="chat-input"
-          placeholder="Note, link, or paste image..."
-          value={text}
-          onChange={e => setText(e.target.value)}
-          onKeyDown={e => e.key === "Enter" && !e.shiftKey && sendText()}
-          onPaste={handlePaste}
-        />
+        <input className="chat-input" placeholder="Note, link, or paste image..." value={text}
+          onChange={e => setText(e.target.value)} onKeyDown={e => e.key === "Enter" && !e.shiftKey && sendText()} onPaste={handlePaste} />
         <button className="send-btn" onClick={sendText} disabled={!text.trim() || uploading}>
           <svg viewBox="0 0 24 24" style={{width:18,height:18,stroke:"currentColor",fill:"none",strokeWidth:2,strokeLinecap:"round"}}>
-            <line x1="22" y1="2" x2="11" y2="13"/>
-            <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+            <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
           </svg>
         </button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          style={{ display: "none" }}
-          accept="image/*,.pdf,.doc,.docx,.txt,.zip"
-          onChange={e => handleFile(e.target.files[0])}
-        />
+        <input ref={fileInputRef} type="file" style={{ display: "none" }} accept="image/*,.pdf,.doc,.docx,.txt,.zip" onChange={e => handleFile(e.target.files[0])} />
       </div>
     </div>
   );
