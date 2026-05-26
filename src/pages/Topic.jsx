@@ -15,8 +15,10 @@ function timeStr(ts) {
   return ts.toDate().toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" });
 }
 
-function ResourceBubble({ res, onDelete, onStar, onPin }) {
+function ResourceBubble({ res, onDelete, onStar, onPin, onEdit }) {
   const [showMenu, setShowMenu] = useState(false);
+  const [editModal, setEditModal] = useState(false);
+  const [editText, setEditText] = useState("");
   const pressTimer = useRef(null);
 
   const startPress = () => {
@@ -114,6 +116,15 @@ function ResourceBubble({ res, onDelete, onStar, onPin }) {
               </p>
             </div>
             <div className="menu-list">
+              {(res.type === "text" || res.type === "link") && (
+                <div className="menu-item" onClick={() => {
+                  setEditText(res.content);
+                  setEditModal(true);
+                  setShowMenu(false);
+                }}>
+                  <span>✏️</span> Edit
+                </div>
+              )}
               <div className="menu-item" onClick={() => { onStar(res); setShowMenu(false); }}>
                 <span>{res.isStarred ? "💔" : "⭐"}</span>
                 {res.isStarred ? "Remove star" : "Star this"}
@@ -153,6 +164,34 @@ function ResourceBubble({ res, onDelete, onStar, onPin }) {
               <div className="menu-item menu-danger" onClick={() => { onDelete(res.id); setShowMenu(false); }}>
                 <span>🗑️</span> Delete
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editModal && (
+        <div className="modal-overlay" onClick={() => setEditModal(false)}>
+          <div className="modal-sheet" onClick={e => e.stopPropagation()}>
+            <div className="modal-handle" />
+            <div className="modal-title">Edit</div>
+            <textarea
+              className="modal-input"
+              value={editText}
+              onChange={e => setEditText(e.target.value)}
+              autoFocus
+              rows={4}
+              style={{ resize: "none", lineHeight: 1.5, fontFamily: "inherit" }}
+            />
+            <div className="modal-actions">
+              <button className="btn-cancel" onClick={() => setEditModal(false)}>Cancel</button>
+              <button
+                className="btn-create"
+                disabled={!editText.trim()}
+                onClick={() => {
+                  onEdit(res.id, editText.trim());
+                  setEditModal(false);
+                }}
+              >Save</button>
             </div>
           </div>
         </div>
@@ -213,7 +252,7 @@ export default function Topic() {
         linkTitle: t,
         linkDescription: "",
         linkImage: "",
-        linkDomain: new URL(t).hostname.replace("www.", ""),
+        linkDomain: (() => { try { return new URL(t).hostname.replace("www.", ""); } catch { return ""; } })(),
         isStarred: false,
         isPinned: false,
         createdAt: serverTimestamp(),
@@ -301,6 +340,12 @@ export default function Topic() {
     });
   };
 
+  const editResource = async (resId, newContent) => {
+    await updateDoc(doc(db, "users", uid, "topics", topicId, "resources", resId), {
+      content: newContent,
+    });
+  };
+
   const handlePaste = (e) => {
     const items = e.clipboardData?.items;
     if (!items) return;
@@ -367,6 +412,7 @@ export default function Topic() {
             onDelete={deleteResource}
             onStar={toggleStar}
             onPin={togglePin}
+            onEdit={editResource}
           />
         ))}
         {uploading && (
