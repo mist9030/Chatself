@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useLocation } from "react-router-dom";
 import {
   collection, addDoc, onSnapshot, query, orderBy,
   serverTimestamp, doc, updateDoc, increment, deleteDoc
@@ -25,10 +25,7 @@ function ResourceBubble({ res, onDelete, onStar, onPin, onEdit, onTag, onRemoveT
     if (e.target.tagName === "IMG" || e.target.tagName === "A") return;
     pressTimer.current = setTimeout(() => setShowMenu(true), 600);
   };
-  const endPress = () => {
-    clearTimeout(pressTimer.current);
-    pressTimer.current = null;
-  };
+  const endPress = () => { clearTimeout(pressTimer.current); pressTimer.current = null; };
 
   const openFile = (url, fileName) => {
     if (!url) return;
@@ -174,17 +171,33 @@ export default function Topic() {
   const { topicId, topicName, topicEmoji, topicBg } = useParams();
   const navigate = useNavigate();
   const uid = auth.currentUser?.uid;
+  const location = useLocation();
   const [resources, setResources] = useState([]);
   const [text, setText] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [activeTag, setActiveTag] = useState(null);
+  const [pinnedModal, setPinnedModal] = useState(false);
   const bottomRef = useRef(null);
   const fileInputRef = useRef(null);
   const isFirstLoad = useRef(true);
 
   useEffect(() => {
     isFirstLoad.current = true;
+    // TopicInfo থেকে specific resource-এ scroll
+const params = new URLSearchParams(location.search);
+const scrollTo = params.get("scroll");
+if (scrollTo) {
+  setTimeout(() => {
+    const el = document.getElementById(`res-${scrollTo}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.style.transition = "background 0.3s";
+      el.style.background = "var(--bg2)";
+      setTimeout(() => { el.style.background = ""; }, 1500);
+    }
+  }, 400);
+}
     const q = query(collection(db, "users", uid, "topics", topicId, "resources"), orderBy("createdAt", "asc"));
     const unsub = onSnapshot(q, snap => {
       setResources(snap.docs.map(d => ({ id: d.id, ...d.data() })));
@@ -301,8 +314,18 @@ export default function Topic() {
   const allTags = [...new Set(resources.flatMap(r => r.tags || []))];
   const filtered = activeTag ? resources.filter(r => r.tags?.includes(activeTag)) : resources;
   const sortedResources = [...filtered.filter(r => r.isPinned), ...filtered.filter(r => !r.isPinned)];
+  const pinnedResources = resources.filter(r => r.isPinned);
 
   const goToInfo = () => navigate(`/topic-info/${topicId}/${encodeURIComponent(decodeURIComponent(topicName))}/${encodeURIComponent(decodeURIComponent(topicEmoji))}/${encodeURIComponent(decodeURIComponent(topicBg))}`);
+
+  // resource-এ scroll করার helper
+  const scrollToResource = (resId) => {
+    setPinnedModal(false);
+    setTimeout(() => {
+      const el = document.getElementById(`res-${resId}`);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 100);
+  };
 
   return (
     <div className="topic-page" onDrop={handleDrop} onDragOver={e => e.preventDefault()}>
@@ -326,6 +349,7 @@ export default function Topic() {
         </button>
       </div>
 
+      {/* Tag filter bar */}
       {allTags.length > 0 && (
         <div style={{ display: "flex", gap: 6, padding: "6px 14px", overflowX: "auto", flexShrink: 0, background: "var(--bg)", borderBottom: "1px solid var(--border)" }}>
           <span onClick={() => setActiveTag(null)} style={{ fontSize: 12, padding: "3px 10px", borderRadius: 10, cursor: "pointer", whiteSpace: "nowrap", background: !activeTag ? "var(--green)" : "var(--bg2)", color: !activeTag ? "#fff" : "var(--text3)", border: "1px solid var(--border)" }}>All</span>
@@ -338,24 +362,20 @@ export default function Topic() {
         </div>
       )}
 
-      {resources.filter(r => r.isPinned).length > 0 && (
-        <div style={{
-          background: "var(--bg2)", padding: "8px 14px",
-          cursor: "pointer", borderBottom: "1px solid var(--border)",
-          flexShrink: 0
-        }} onClick={() => {
-          const pinned = resources.filter(r => r.isPinned);
-          alert(pinned.map(r => r.content || r.fileName || "Resource").join("\n"));
-        }}>
-          <p style={{ fontSize: 12, color: "var(--text3)", marginBottom: 2 }}>
-            📌 {resources.filter(r => r.isPinned).length} pinned message{resources.filter(r => r.isPinned).length > 1 ? "s" : ""}
+      {/* Pinned bar — WhatsApp style */}
+      {pinnedResources.length > 0 && (
+        <div style={{ background: "var(--bg2)", padding: "8px 14px", cursor: "pointer", borderBottom: "1px solid var(--border)", flexShrink: 0 }}
+          onClick={() => setPinnedModal(true)}>
+          <p style={{ fontSize: 11, color: "var(--text3)", marginBottom: 2 }}>
+            📌 {pinnedResources.length} pinned message{pinnedResources.length > 1 ? "s" : ""}
           </p>
           <p style={{ fontSize: 13, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            {resources.filter(r => r.isPinned)[0]?.content || resources.filter(r => r.isPinned)[0]?.fileName || ""}
+            {pinnedResources[0]?.content || pinnedResources[0]?.fileName || ""}
           </p>
         </div>
       )}
 
+      {/* Message feed */}
       <div className="msg-feed">
         {sortedResources.length === 0 && (
           <div className="empty-chat">
@@ -365,7 +385,9 @@ export default function Topic() {
           </div>
         )}
         {sortedResources.map(r => (
-          <ResourceBubble key={r.id} res={r} onDelete={deleteResource} onStar={toggleStar} onPin={togglePin} onEdit={editResource} onTag={addTag} onRemoveTag={removeTag} />
+          <div key={r.id} id={`res-${r.id}`}>
+            <ResourceBubble res={r} onDelete={deleteResource} onStar={toggleStar} onPin={togglePin} onEdit={editResource} onTag={addTag} onRemoveTag={removeTag} />
+          </div>
         ))}
         {uploading && (
           <div className="bubble" style={{ opacity: 0.7, alignSelf: "flex-end" }}>
@@ -378,6 +400,7 @@ export default function Topic() {
         <div ref={bottomRef} />
       </div>
 
+      {/* Chat input */}
       <div className="chat-input-bar">
         <button className="btn-icon" onClick={() => fileInputRef.current?.click()}>
           <svg viewBox="0 0 24 24" style={{width:22,height:22,stroke:"currentColor",fill:"none",strokeWidth:1.8,strokeLinecap:"round"}}>
@@ -393,6 +416,28 @@ export default function Topic() {
         </button>
         <input ref={fileInputRef} type="file" style={{ display: "none" }} accept="image/*,.pdf,.doc,.docx,.txt,.zip" onChange={e => handleFile(e.target.files[0])} />
       </div>
+
+      {/* Pinned modal */}
+      {pinnedModal && (
+        <div className="modal-overlay" onClick={() => setPinnedModal(false)}>
+          <div className="modal-sheet" onClick={e => e.stopPropagation()}>
+            <div className="modal-handle" />
+            <p style={{ fontSize: 15, fontWeight: 600, color: "var(--text)", marginBottom: 12 }}>📌 Pinned resources</p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {pinnedResources.map(r => (
+                <div key={r.id}
+                  style={{ padding: "10px 12px", background: "var(--bg2)", borderRadius: 10, cursor: "pointer", border: "1px solid var(--border)" }}
+                  onClick={() => scrollToResource(r.id)}>
+                  <p style={{ fontSize: 13, color: "var(--text)" }}>
+                    {r.type === "image" ? "📷 Image" : r.type === "pdf" || r.type === "file" ? "📄 " + r.fileName : r.content?.slice(0, 60) || "Resource"}
+                  </p>
+                  <p style={{ fontSize: 11, color: "var(--text3)", marginTop: 2 }}>{r.type} · tap to jump</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
