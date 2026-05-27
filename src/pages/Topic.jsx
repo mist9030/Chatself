@@ -17,6 +17,7 @@ function timeStr(ts) {
 
 function ResourceBubble({ res, onDelete, onStar, onPin, onEdit, onTag, onRemoveTag }) {
   const [showMenu, setShowMenu] = useState(false);
+  const [imgPreview, setImgPreview] = useState(false);
   const [editModal, setEditModal] = useState(false);
   const [editText, setEditText] = useState("");
   const pressTimer = useRef(null);
@@ -39,7 +40,10 @@ function ResourceBubble({ res, onDelete, onStar, onPin, onEdit, onTag, onRemoveT
     if (res.type === "text") return <div className="bubble-text"><p>{res.content}</p></div>;
     if (res.type === "image") return (
       <div className="bubble-img">
-        <img src={res.fileUrl} alt="" onClick={() => window.open(res.fileUrl, "_blank")} />
+        <img src={res.fileUrl} alt=""
+          onClick={() => setImgPreview(true)}
+          style={{ cursor: "zoom-in" }}
+        />
       </div>
     );
     if (res.type === "pdf" || res.type === "file") return (
@@ -148,6 +152,45 @@ function ResourceBubble({ res, onDelete, onStar, onPin, onEdit, onTag, onRemoveT
         </div>
       )}
 
+      {imgPreview && (
+        <div
+          onClick={() => setImgPreview(false)}
+          style={{
+            position: "fixed", inset: 0, background: "rgba(0,0,0,0.95)",
+            display: "flex", alignItems: "center", justifyContent: "center",
+            zIndex: 200, cursor: "zoom-out"
+          }}
+        >
+          <img
+            src={res.fileUrl}
+            alt=""
+            style={{ maxWidth: "100%", maxHeight: "90%", objectFit: "contain" }}
+            onClick={e => e.stopPropagation()}
+          />
+          <button
+            onClick={() => setImgPreview(false)}
+            style={{
+              position: "absolute", top: 16, right: 16,
+              background: "rgba(255,255,255,0.2)", border: "none",
+              color: "#fff", fontSize: 24, width: 40, height: 40,
+              borderRadius: "50%", cursor: "pointer", display: "flex",
+              alignItems: "center", justifyContent: "center"
+            }}
+          >✕</button>
+          <a
+            href={res.fileUrl}
+            download
+            onClick={e => e.stopPropagation()}
+            style={{
+              position: "absolute", bottom: 24, right: 16,
+              background: "rgba(255,255,255,0.2)",
+              color: "#fff", fontSize: 13, padding: "8px 16px",
+              borderRadius: 20, cursor: "pointer", textDecoration: "none"
+            }}
+          >📥 Download</a>
+        </div>
+      )}
+
       {editModal && (
         <div className="modal-overlay" onClick={() => setEditModal(false)}>
           <div className="modal-sheet" onClick={e => e.stopPropagation()}>
@@ -184,20 +227,19 @@ export default function Topic() {
 
   useEffect(() => {
     isFirstLoad.current = true;
-    // TopicInfo থেকে specific resource-এ scroll
-const params = new URLSearchParams(location.search);
-const scrollTo = params.get("scroll");
-if (scrollTo) {
-  setTimeout(() => {
-    const el = document.getElementById(`res-${scrollTo}`);
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-      el.style.transition = "background 0.3s";
-      el.style.background = "var(--bg2)";
-      setTimeout(() => { el.style.background = ""; }, 1500);
+    const params = new URLSearchParams(location.search);
+    const scrollTo = params.get("scroll");
+    if (scrollTo) {
+      setTimeout(() => {
+        const el = document.getElementById(`res-${scrollTo}`);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+          el.style.transition = "background 0.3s";
+          el.style.background = "var(--bg2)";
+          setTimeout(() => { el.style.background = ""; }, 1500);
+        }
+      }, 400);
     }
-  }, 400);
-}
     const q = query(collection(db, "users", uid, "topics", topicId, "resources"), orderBy("createdAt", "asc"));
     const unsub = onSnapshot(q, snap => {
       setResources(snap.docs.map(d => ({ id: d.id, ...d.data() })));
@@ -318,7 +360,6 @@ if (scrollTo) {
 
   const goToInfo = () => navigate(`/topic-info/${topicId}/${encodeURIComponent(decodeURIComponent(topicName))}/${encodeURIComponent(decodeURIComponent(topicEmoji))}/${encodeURIComponent(decodeURIComponent(topicBg))}`);
 
-  // resource-এ scroll করার helper
   const scrollToResource = (resId) => {
     setPinnedModal(false);
     setTimeout(() => {
@@ -349,7 +390,6 @@ if (scrollTo) {
         </button>
       </div>
 
-      {/* Tag filter bar */}
       {allTags.length > 0 && (
         <div style={{ display: "flex", gap: 6, padding: "6px 14px", overflowX: "auto", flexShrink: 0, background: "var(--bg)", borderBottom: "1px solid var(--border)" }}>
           <span onClick={() => setActiveTag(null)} style={{ fontSize: 12, padding: "3px 10px", borderRadius: 10, cursor: "pointer", whiteSpace: "nowrap", background: !activeTag ? "var(--green)" : "var(--bg2)", color: !activeTag ? "#fff" : "var(--text3)", border: "1px solid var(--border)" }}>All</span>
@@ -362,7 +402,6 @@ if (scrollTo) {
         </div>
       )}
 
-      {/* Pinned bar — WhatsApp style */}
       {pinnedResources.length > 0 && (
         <div style={{ background: "var(--bg2)", padding: "8px 14px", cursor: "pointer", borderBottom: "1px solid var(--border)", flexShrink: 0 }}
           onClick={() => setPinnedModal(true)}>
@@ -375,7 +414,6 @@ if (scrollTo) {
         </div>
       )}
 
-      {/* Message feed */}
       <div className="msg-feed">
         {sortedResources.length === 0 && (
           <div className="empty-chat">
@@ -400,7 +438,6 @@ if (scrollTo) {
         <div ref={bottomRef} />
       </div>
 
-      {/* Chat input */}
       <div className="chat-input-bar">
         <button className="btn-icon" onClick={() => fileInputRef.current?.click()}>
           <svg viewBox="0 0 24 24" style={{width:22,height:22,stroke:"currentColor",fill:"none",strokeWidth:1.8,strokeLinecap:"round"}}>
@@ -417,7 +454,6 @@ if (scrollTo) {
         <input ref={fileInputRef} type="file" style={{ display: "none" }} accept="image/*,.pdf,.doc,.docx,.txt,.zip" onChange={e => handleFile(e.target.files[0])} />
       </div>
 
-      {/* Pinned modal */}
       {pinnedModal && (
         <div className="modal-overlay" onClick={() => setPinnedModal(false)}>
           <div className="modal-sheet" onClick={e => e.stopPropagation()}>
