@@ -10,6 +10,7 @@ import Starred from "./pages/Starred";
 import Profile from "./pages/Profile";
 import TopicInfo from "./pages/TopicInfo";
 import useTheme from "./hooks/useTheme";
+import Share from "./pages/Share";  // এই line যোগ করো top-এ
 
 import "./App.css";
 
@@ -43,6 +44,7 @@ useTheme();
         <Route path="/profile" element={user ? <Profile /> : <Navigate to="/" />} />
         <Route path="/topic-info/:topicId/:topicName/:topicEmoji/:topicBg" element={user ? <TopicInfo /> : <Navigate to="/" />} />
         <Route path="*" element={<Navigate to="/" />} />
+        <Route path="/share" element={user ? <Share /> : <Navigate to="/" />} />
       </Routes>
     </BrowserRouter>
   );
