@@ -15,6 +15,28 @@ function timeStr(ts) {
   return ts.toDate().toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" });
 }
 
+// Download any file by fetching as blob
+async function downloadFile(url, fileName) {
+  if (!url) return;
+  // image হলে blob try করো
+  const isImage = url.match(/\.(jpg|jpeg|png|gif|webp)/i) || url.includes("/image/upload/");
+  if (isImage) {
+    try {
+      const res = await fetch(url);
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl; a.download = fileName || "image.jpg";
+      document.body.appendChild(a); a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(blobUrl);
+      return;
+    } catch {}
+  }
+  // PDF/file এর জন্য direct open — browser download করবে
+  window.open(url, "_blank");
+}
+
 function ResourceBubble({ res, onDelete, onStar, onPin, onEdit, onTag, onRemoveTag }) {
   const [showMenu, setShowMenu] = useState(false);
   const [imgPreview, setImgPreview] = useState(false);
@@ -28,30 +50,19 @@ function ResourceBubble({ res, onDelete, onStar, onPin, onEdit, onTag, onRemoveT
   };
   const endPress = () => { clearTimeout(pressTimer.current); pressTimer.current = null; };
 
-  const openFile = (url, fileName) => {
-    if (!url) return;
-    const a = document.createElement("a");
-    a.href = url; a.download = fileName || "file";
-    a.target = "_blank"; a.rel = "noopener noreferrer";
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
-  };
-
   const content = () => {
     if (res.type === "text") return <div className="bubble-text"><p>{res.content}</p></div>;
     if (res.type === "image") return (
       <div className="bubble-img">
-        <img src={res.fileUrl} alt=""
-          onClick={() => setImgPreview(true)}
-          style={{ cursor: "zoom-in" }}
-        />
+        <img src={res.fileUrl} alt="" onClick={() => setImgPreview(true)} style={{ cursor: "zoom-in" }} />
       </div>
     );
     if (res.type === "pdf" || res.type === "file") return (
-      <div className="bubble-file" onClick={() => openFile(res.fileUrl, res.fileName)}>
+      <div className="bubble-file" onClick={() => downloadFile(res.fileUrl, res.fileName)}>
         <div className="file-icon">{res.type === "pdf" ? "📕" : "📄"}</div>
         <div className="file-info">
           <p>{res.fileName}</p>
-          <span>{res.fileSize ? (res.fileSize / 1024 / 1024).toFixed(1) + " MB" : ""} · tap to open</span>
+          <span>{res.fileSize ? (res.fileSize / 1024 / 1024).toFixed(1) + " MB" : ""} · tap to download</span>
         </div>
       </div>
     );
@@ -125,18 +136,35 @@ function ResourceBubble({ res, onDelete, onStar, onPin, onEdit, onTag, onRemoveT
                 <span>📌</span> {res.isPinned ? "Unpin" : "Pin to top"}
               </div>
               {(res.type === "text" || res.type === "link") && (
-                <div className="menu-item" onClick={() => { navigator.clipboard.writeText(res.content); setShowMenu(false); alert("Copied!"); }}>
+                <div className="menu-item" onClick={() => {
+                  navigator.clipboard.writeText(res.content);
+                  setShowMenu(false);
+                  alert("Copied!");
+                }}>
                   <span>📋</span> Copy text
                 </div>
               )}
-              {res.fileUrl && (
-                <div className="menu-item" onClick={() => { navigator.clipboard.writeText(res.fileUrl); setShowMenu(false); alert("Link copied!"); }}>
-                  <span>🔗</span> Copy file link
+              {res.type === "image" && (
+                <div className="menu-item" onClick={async () => {
+                  try {
+                    const response = await fetch(res.fileUrl);
+                    const blob = await response.blob();
+                    await navigator.clipboard.write([
+                      new ClipboardItem({ [blob.type]: blob })
+                    ]);
+                  
+                  } catch {
+                    navigator.clipboard.writeText(res.fileUrl);
+                    
+                  }
+                  setShowMenu(false);
+                }}>
+                  <span>📋</span> Copy image
                 </div>
               )}
               {res.fileUrl && (
-                <div className="menu-item" onClick={() => { openFile(res.fileUrl, res.fileName); setShowMenu(false); }}>
-                  <span>📥</span> Open / Download
+                <div className="menu-item" onClick={() => { downloadFile(res.fileUrl, res.fileName || "file"); setShowMenu(false); }}>
+                  <span>📥</span> Download
                 </div>
               )}
               {res.type === "link" && (
@@ -153,41 +181,13 @@ function ResourceBubble({ res, onDelete, onStar, onPin, onEdit, onTag, onRemoveT
       )}
 
       {imgPreview && (
-        <div
-          onClick={() => setImgPreview(false)}
-          style={{
-            position: "fixed", inset: 0, background: "rgba(0,0,0,0.95)",
-            display: "flex", alignItems: "center", justifyContent: "center",
-            zIndex: 200, cursor: "zoom-out"
-          }}
-        >
-          <img
-            src={res.fileUrl}
-            alt=""
-            style={{ maxWidth: "100%", maxHeight: "90%", objectFit: "contain" }}
-            onClick={e => e.stopPropagation()}
-          />
+        <div onClick={() => setImgPreview(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.95)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 200, cursor: "zoom-out" }}>
+          <img src={res.fileUrl} alt="" style={{ maxWidth: "100%", maxHeight: "85%", objectFit: "contain" }} onClick={e => e.stopPropagation()} />
+          <button onClick={() => setImgPreview(false)} style={{ position: "absolute", top: 16, right: 16, background: "rgba(255,255,255,0.2)", border: "none", color: "#fff", fontSize: 22, width: 40, height: 40, borderRadius: "50%", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>✕</button>
           <button
-            onClick={() => setImgPreview(false)}
-            style={{
-              position: "absolute", top: 16, right: 16,
-              background: "rgba(255,255,255,0.2)", border: "none",
-              color: "#fff", fontSize: 24, width: 40, height: 40,
-              borderRadius: "50%", cursor: "pointer", display: "flex",
-              alignItems: "center", justifyContent: "center"
-            }}
-          >✕</button>
-          <a
-            href={res.fileUrl}
-            download
-            onClick={e => e.stopPropagation()}
-            style={{
-              position: "absolute", bottom: 24, right: 16,
-              background: "rgba(255,255,255,0.2)",
-              color: "#fff", fontSize: 13, padding: "8px 16px",
-              borderRadius: 20, cursor: "pointer", textDecoration: "none"
-            }}
-          >📥 Download</a>
+            onClick={e => { e.stopPropagation(); downloadFile(res.fileUrl, res.fileName || "image.jpg"); }}
+            style={{ position: "absolute", bottom: 24, left: "50%", transform: "translateX(-50%)", background: "rgba(255,255,255,0.2)", border: "none", color: "#fff", fontSize: 14, padding: "10px 24px", borderRadius: 24, cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}
+          >📥 Download</button>
         </div>
       )}
 
@@ -213,8 +213,8 @@ function ResourceBubble({ res, onDelete, onStar, onPin, onEdit, onTag, onRemoveT
 export default function Topic() {
   const { topicId, topicName, topicEmoji, topicBg } = useParams();
   const navigate = useNavigate();
-  const uid = auth.currentUser?.uid;
   const location = useLocation();
+  const uid = auth.currentUser?.uid;
   const [resources, setResources] = useState([]);
   const [text, setText] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -227,25 +227,26 @@ export default function Topic() {
 
   useEffect(() => {
     isFirstLoad.current = true;
-    const params = new URLSearchParams(location.search);
-    const scrollTo = params.get("scroll");
-    if (scrollTo) {
-      setTimeout(() => {
-        const el = document.getElementById(`res-${scrollTo}`);
-        if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "center" });
-          el.style.transition = "background 0.3s";
-          el.style.background = "var(--bg2)";
-          setTimeout(() => { el.style.background = ""; }, 1500);
-        }
-      }, 400);
-    }
     const q = query(collection(db, "users", uid, "topics", topicId, "resources"), orderBy("createdAt", "asc"));
     const unsub = onSnapshot(q, snap => {
       setResources(snap.docs.map(d => ({ id: d.id, ...d.data() })));
       if (isFirstLoad.current) {
-        setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "instant" }), 50);
         isFirstLoad.current = false;
+        const params = new URLSearchParams(location.search);
+        const scrollTo = params.get("scroll");
+        if (scrollTo) {
+          setTimeout(() => {
+            const el = document.getElementById(`res-${scrollTo}`);
+            if (el) {
+              el.scrollIntoView({ behavior: "smooth", block: "center" });
+              el.style.transition = "background 0.3s";
+              el.style.background = "var(--bg2)";
+              setTimeout(() => { el.style.background = ""; }, 1500);
+            }
+          }, 400);
+        } else {
+          setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "instant" }), 50);
+        }
       } else {
         const hasNew = snap.docChanges().some(c => c.type === "added");
         const hasModified = snap.docChanges().some(c => c.type === "modified");
@@ -403,11 +404,8 @@ export default function Topic() {
       )}
 
       {pinnedResources.length > 0 && (
-        <div style={{ background: "var(--bg2)", padding: "8px 14px", cursor: "pointer", borderBottom: "1px solid var(--border)", flexShrink: 0 }}
-          onClick={() => setPinnedModal(true)}>
-          <p style={{ fontSize: 11, color: "var(--text3)", marginBottom: 2 }}>
-            📌 {pinnedResources.length} pinned message{pinnedResources.length > 1 ? "s" : ""}
-          </p>
+        <div style={{ background: "var(--bg2)", padding: "8px 14px", cursor: "pointer", borderBottom: "1px solid var(--border)", flexShrink: 0 }} onClick={() => setPinnedModal(true)}>
+          <p style={{ fontSize: 11, color: "var(--text3)", marginBottom: 2 }}>📌 {pinnedResources.length} pinned message{pinnedResources.length > 1 ? "s" : ""}</p>
           <p style={{ fontSize: 13, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
             {pinnedResources[0]?.content || pinnedResources[0]?.fileName || ""}
           </p>
@@ -461,9 +459,7 @@ export default function Topic() {
             <p style={{ fontSize: 15, fontWeight: 600, color: "var(--text)", marginBottom: 12 }}>📌 Pinned resources</p>
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               {pinnedResources.map(r => (
-                <div key={r.id}
-                  style={{ padding: "10px 12px", background: "var(--bg2)", borderRadius: 10, cursor: "pointer", border: "1px solid var(--border)" }}
-                  onClick={() => scrollToResource(r.id)}>
+                <div key={r.id} style={{ padding: "10px 12px", background: "var(--bg2)", borderRadius: 10, cursor: "pointer", border: "1px solid var(--border)" }} onClick={() => scrollToResource(r.id)}>
                   <p style={{ fontSize: 13, color: "var(--text)" }}>
                     {r.type === "image" ? "📷 Image" : r.type === "pdf" || r.type === "file" ? "📄 " + r.fileName : r.content?.slice(0, 60) || "Resource"}
                   </p>
