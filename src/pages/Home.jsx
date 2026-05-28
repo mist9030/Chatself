@@ -106,16 +106,10 @@ export default function Home({ user }) {
       <div className="home-header">
         <h1>Chatself</h1>
         <div style={{ display: "flex", gap: 4 }}>
-          <button className="btn-icon">
-            <img src={user.photoURL} alt="" style={{ width: 28, height: 28, borderRadius: "50%" }} />
-          </button>
-          <button className="btn-icon" onClick={() => signOut(auth)}>
-            <svg viewBox="0 0 24 24" style={{width:20,height:20,stroke:"currentColor",fill:"none",strokeWidth:1.8,strokeLinecap:"round",strokeLinejoin:"round"}}>
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
-              <polyline points="16 17 21 12 16 7"/>
-              <line x1="21" y1="12" x2="9" y2="12"/>
-            </svg>
-          </button>
+          <button className="btn-icon" onClick={() => navigate("/profile")}>
+  <img src={user.photoURL} alt="" style={{ width: 28, height: 28, borderRadius: "50%" }} />
+</button>
+          
         </div>
       </div>
 

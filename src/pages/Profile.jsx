@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { signOut } from "firebase/auth";
-import { collection, getDocs, query } from "firebase/firestore";
+import { collection, getDocs } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import useTheme from "../hooks/useTheme";
 
@@ -14,7 +14,7 @@ export default function Profile() {
     pdfs: 0, links: 0, notes: 0, totalSize: 0
   });
   const [loading, setLoading] = useState(true);
-
+  const [showSignOutModal, setShowSignOutModal] = useState(false);
   const { dark, toggle } = useTheme();
 
   useEffect(() => {
@@ -55,9 +55,7 @@ export default function Profile() {
   };
 
   const handleSignOut = async () => {
-    if (window.confirm("Sign out?")) {
-      await signOut(auth);
-    }
+    await signOut(auth);
   };
 
   return (
@@ -158,47 +156,84 @@ export default function Profile() {
           ))}
         </div>
 
-          <button
-  onClick={toggle}
-  style={{
-    width: "100%", padding: "14px", border: "none",
-    borderRadius: 12, background: "var(--bg2)",
-    color: "var(--text)", fontSize: 15, fontWeight: 500,
-    cursor: "pointer", display: "flex", alignItems: "center",
-    justifyContent: "space-between", marginBottom: 10
-  }}
->
-  <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-    <span>{dark ? "☀️" : "🌙"}</span>
-    {dark ? "Light mode" : "Dark mode"}
-  </span>
-  <span style={{
-    width: 44, height: 24, borderRadius: 12,
-    background: dark ? "var(--green)" : "var(--border)",
-    position: "relative", transition: "background 0.2s"
-  }}>
-    <span style={{
-      position: "absolute", top: 2,
-      left: dark ? 22 : 2,
-      width: 20, height: 20, borderRadius: "50%",
-      background: "#fff", transition: "left 0.2s"
-    }}/>
-  </span>
-</button>
+        <button
+          onClick={toggle}
+          style={{
+            width: "100%", padding: "14px", border: "none",
+            borderRadius: 12, background: "var(--bg2)",
+            color: "var(--text)", fontSize: 15, fontWeight: 500,
+            cursor: "pointer", display: "flex", alignItems: "center",
+            justifyContent: "space-between", marginBottom: 10
+          }}
+        >
+          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span>{dark ? "☀️" : "🌙"}</span>
+            {dark ? "Light mode" : "Dark mode"}
+          </span>
+          <span style={{
+            width: 44, height: 24, borderRadius: 12,
+            background: dark ? "var(--green)" : "var(--border)",
+            position: "relative", transition: "background 0.2s"
+          }}>
+            <span style={{
+              position: "absolute", top: 2,
+              left: dark ? 22 : 2,
+              width: 20, height: 20, borderRadius: "50%",
+              background: "#fff", transition: "left 0.2s"
+            }}/>
+          </span>
+        </button>
 
         {/* Sign out */}
         <button
-          onClick={handleSignOut}
+          onClick={() => setShowSignOutModal(true)}
           style={{
-            width: "100%", padding: "14px", border: "none",
-            borderRadius: 12, background: "#fff5f5",
+            width: "100%", padding: "14px",
+            border: "1px solid #ffd0d0",
+            borderRadius: 12, background: "var(--bg2)",
             color: "#e53935", fontSize: 15, fontWeight: 500,
             cursor: "pointer", display: "flex", alignItems: "center",
-            justifyContent: "center", gap: 8
+            justifyContent: "center", gap: 8, marginBottom: 8
           }}
         >
           <span>🚪</span> Sign out
         </button>
+
+        {/* Custom sign out confirmation modal */}
+        {showSignOutModal && (
+          <div className="modal-overlay" onClick={() => setShowSignOutModal(false)}>
+            <div className="modal-sheet" onClick={e => e.stopPropagation()}>
+              <div className="modal-handle" />
+              <div style={{ textAlign: "center", padding: "8px 0 20px" }}>
+                <div style={{ fontSize: 48, marginBottom: 12 }}>🚪</div>
+                <p style={{ fontSize: 17, fontWeight: 700, color: "var(--text)", marginBottom: 6 }}>
+                  Sign out?
+                </p>
+                <p style={{ fontSize: 13, color: "var(--text3)", lineHeight: 1.5 }}>
+                  <br/>
+                </p>
+              </div>
+              <div className="modal-actions">
+                <button
+                  className="btn-cancel"
+                  onClick={() => setShowSignOutModal(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleSignOut}
+                  style={{
+                    flex: 1, padding: "12px", border: "none",
+                    borderRadius: 12, fontSize: 14, fontWeight: 600,
+                    color: "#fff", background: "#e53935", cursor: "pointer"
+                  }}
+                >
+                  Sign out
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
       </div>
     </div>
