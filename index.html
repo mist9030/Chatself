@@ -3,13 +3,28 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <!--
+      Fix: Two separate viewport metas — JS will remove the mobile one on PC.
+      "maximum-scale=1.0, user-scalable=no" was forcing PC browsers into mobile
+      mode, breaking the @media (min-width:900px) layout entirely.
+    -->
+    <meta name="viewport" id="vp" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Chatself</title>
     <link rel="manifest" href="/manifest.json" />
-    <meta name="theme-color" content="#25D366" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b1215" media="(prefers-color-scheme: dark)" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Chatself" />
+    <script>
+      // On mobile: add user-scalable=no (prevents accidental zoom in chat)
+      // On PC (>= 900px): leave viewport alone so CSS media query works
+      if (window.innerWidth < 900) {
+        document.getElementById("vp").content =
+          "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover";
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
