@@ -71,7 +71,7 @@ export default function Search() {
   return (
     <div className="home-page">
       <div className="home-header">
-        <button className="btn-icon" onClick={() => navigate("/")}>
+        <button className="btn-icon" onClick={() => navigate("/", { replace: true })}>
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <polyline points="15 18 9 12 15 6"/>
           </svg>

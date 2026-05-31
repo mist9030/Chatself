@@ -34,7 +34,7 @@ export default function TopicInfo() {
     await deleteDoc(doc(db,"users",uid,"topics",topicId));
     setDeleteModal(false);
     showToast("🗑️ Topic deleted");
-    navigate("/");
+    navigate("/", { replace: true });
   };
 
   const goToTopic = (scrollId) => {
