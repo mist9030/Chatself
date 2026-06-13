@@ -1,2 +1,27 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+/* Fix #4: Remove tap highlight everywhere */
 body { -webkit-tap-highlight-color: transparent; }
+
+/* Fix #5: Prevent iOS from showing the input toolbar/toolbar extra buttons */
+input, textarea, select {
+  /* Disable iOS native input decoration that adds extra toolbar */
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* Fix #9: Ensure full-screen on iOS standalone mode */
+@media all and (display-mode: standalone) {
+  body { overflow: hidden; }
+}
+
+/* Fix keyboard toolbar (iOS): use the CSS workaround */
+/* keyboard-inset is handled by viewport-fit=cover + safe-area env() */
+@supports (height: 1dvh) {
+  html, body { height: 100dvh; }
+}
+
+@keyframes shimmer {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}

@@ -3,21 +3,20 @@
   "short_name": "Chatself",
   "description": "Your personal knowledge vault",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#25D366",
-  "orientation": "portrait",
+  "display_override": ["window-controls-overlay", "standalone", "fullscreen"],
+  "background_color": "#0c0d10",
+  "theme_color": "#059669",
+  "orientation": "portrait-primary",
+  "categories": ["productivity", "utilities"],
   "icons": [
-    {
-      "src": "icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png"
-    },
-    {
-      "src": "icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png"
-    }
+    { "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" },
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "share_target": {
     "action": "/share",
@@ -27,7 +26,26 @@
       "title": "title",
       "text": "text",
       "url": "url",
-      "files": [{ "name": "files", "accept": ["*/*"] }]
+      "files": [
+        {
+          "name": "files",
+          "accept": [
+            "image/*", "video/*", "audio/*",
+            "application/pdf",
+            "audio/mpeg", "audio/mp4", "audio/wav", "audio/ogg", "audio/aac",
+            "*/*"
+          ]
+        }
+      ]
     }
-  }
+  },
+  "shortcuts": [
+    {
+      "name": "New Topic",
+      "short_name": "New Topic",
+      "description": "Create a new topic",
+      "url": "/?new=1",
+      "icons": [{ "src": "favicon.svg", "sizes": "any" }]
+    }
+  ]
 }

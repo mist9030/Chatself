@@ -18,7 +18,7 @@ export default defineConfig({
         name: 'Chatself',
         short_name: 'Chatself',
         description: 'Your personal knowledge vault',
-        theme_color: '#25D366',
+        theme_color: '#16a34a',
         background_color: '#ffffff',
         display: 'standalone',
         start_url: '/',

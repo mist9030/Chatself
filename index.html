@@ -2,29 +2,58 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <!--
-      Fix: Two separate viewport metas — JS will remove the mobile one on PC.
-      "maximum-scale=1.0, user-scalable=no" was forcing PC browsers into mobile
-      mode, breaking the @media (min-width:900px) layout entirely.
-    -->
+    <!-- Fix #8: Chatself favicon, not React -->
+    <link rel="icon" type="image/svg+xml" href="/icon-48.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <!-- Fix #9: Full-screen mobile app viewport -->
     <meta name="viewport" id="vp" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Chatself</title>
     <link rel="manifest" href="/manifest.json" />
-    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0b1215" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0c0d10" media="(prefers-color-scheme: dark)" />
+    <!-- Fix #9: Full PWA app experience -->
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Chatself" />
+    <!-- Fix #5: Prevent iOS from showing input toolbar -->
+    <meta name="format-detection" content="telephone=no" />
+    <!-- Inter font preload -->
+    <link rel="preconnect" href="https://fonts.googleapis.com"/>
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,400;0,14..32,500;0,14..32,600;0,14..32,700;0,14..32,800;0,14..32,900&display=swap" rel="stylesheet"/>
     <script>
-      // On mobile: add user-scalable=no (prevents accidental zoom in chat)
-      // On PC (>= 900px): leave viewport alone so CSS media query works
+      // Fix #9: True full-screen mobile experience
       if (window.innerWidth < 900) {
         document.getElementById("vp").content =
           "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover";
       }
+      // Fix #4: Disable Google search / context menu browser interference globally
+      document.addEventListener('contextmenu', function(e) {
+        // Only block contextmenu on non-input elements to prevent Google Search
+        if (!['INPUT', 'TEXTAREA'].includes(e.target.tagName)) {
+          e.preventDefault();
+        }
+      }, true);
+      // Disable text selection highlights that trigger Google search on Android
+      document.addEventListener('selectstart', function(e) {
+        const tag = e.target.tagName;
+        if (!['INPUT', 'TEXTAREA'].includes(tag)) {
+          e.preventDefault();
+        }
+      }, true);
     </script>
+    <style>
+      /* Fix #9: True edge-to-edge, no flash of unstyled content */
+      html, body, #root {
+        height: 100%; height: 100dvh;
+        overflow: hidden;
+        background: #0c0d10;
+        -webkit-tap-highlight-color: transparent;
+        -webkit-touch-callout: none;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>

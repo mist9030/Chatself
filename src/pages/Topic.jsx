@@ -1,15 +1,19 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { flushSync } from "react-dom";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import {
   collection, addDoc, onSnapshot, query, orderBy,
   serverTimestamp, doc, updateDoc, increment, deleteDoc
 } from "firebase/firestore";
 import { auth, db } from "../firebase";
-import { getLinkPreview } from "../lib/linkPreview";
+import { getLinkPreview, getYouTubeTitle } from "../lib/linkPreview";
 import { showToast } from "../lib/toast";
 import { downloadFile, copyImageToClipboard } from "../lib/download";
+import { ResourceSkeletonList } from "../components/Skeletons";
+import usePullToRefresh from "../hooks/usePullToRefresh";
+import { haptic } from "../lib/haptic";
 
-const CLOUD_NAME = "di0hvyxcl";
+const CLOUD_NAME   = "di0hvyxcl";
 const UPLOAD_PRESET = "chatself_uploads";
 
 function timeStr(ts) {
@@ -17,9 +21,9 @@ function timeStr(ts) {
   return ts.toDate().toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" });
 }
 
-async function compressImage(file, maxWidthPx = 1920, qualityVal = 0.82) {
+async function compressImage(file, maxWidthPx = 1280, qualityVal = 0.72) {
   if (!file.type.startsWith("image/")) return file;
-  return new Promise((resolve) => {
+  return new Promise(resolve => {
     const img = new Image();
     const url = URL.createObjectURL(file);
     img.onload = () => {
@@ -35,148 +39,270 @@ async function compressImage(file, maxWidthPx = 1920, qualityVal = 0.82) {
   });
 }
 
-// FIX: Google Drive files often have empty type — resolve from extension
 function resolveFileType(file) {
   if (file.type && file.type !== "") return file.type;
   const ext = (file.name || "").split(".").pop().toLowerCase();
-  const map = {
-    jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png",
-    gif: "image/gif", webp: "image/webp", heic: "image/heic", heif: "image/heif",
-    pdf: "application/pdf",
-    doc: "application/msword",
-    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    txt: "text/plain", zip: "application/zip",
-    mp4: "video/mp4", mov: "video/quicktime",
-  };
-  return map[ext] || "application/octet-stream";
+  return ({
+    jpg:"image/jpeg", jpeg:"image/jpeg", png:"image/png", gif:"image/gif",
+    webp:"image/webp", heic:"image/heic", heif:"image/heif",
+    pdf:"application/pdf", doc:"application/msword",
+    docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    txt:"text/plain", zip:"application/zip", mp4:"video/mp4", mov:"video/quicktime",
+    // Fix #2: audio formats
+    mp3:"audio/mpeg", m4a:"audio/mp4", wav:"audio/wav", ogg:"audio/ogg",
+    aac:"audio/aac", flac:"audio/flac", opus:"audio/opus",
+  })[ext] || "application/octet-stream";
 }
 
-// Re-read bytes into a fresh Blob — fixes Google Drive "Failed to fetch"
-// (Drive file handles become invalid after the picker closes)
 async function fixFile(file) {
   const resolved = resolveFileType(file);
   try {
     const buf = await file.arrayBuffer();
     return new File([buf], file.name, { type: resolved });
   } catch {
-    // fallback: just retype
     return new File([file], file.name, { type: resolved });
   }
 }
 
-// ─── Multi-select action bar ──────────────────────────────────────────────────
-function SelectionBar({ selected, onCopy, onDelete, onShare, onClear }) {
+// ── Inline Tag Modal ──────────────────────────────────────────────────────────
+function TagModal({ existingTags, onAdd, onClose }) {
+  const [val, setVal] = useState("");
+  const QUICK = ["#Important","#Exam","#Assignment","#Revision","#Reference","#Todo","#Urgent","#Later"];
+  const add = (t) => {
+    const tag = t.trim().startsWith("#") ? t.trim() : "#" + t.trim();
+    if (tag.length > 1) { onAdd(tag); onClose(); }
+  };
   return (
-    <div style={{
-      position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 200,
-      background: "var(--header-bg)",
-      borderTop: "1px solid var(--border)",
-      padding: "12px 16px",
-      paddingBottom: "max(12px, env(safe-area-inset-bottom))",
-      display: "flex", alignItems: "center", gap: 10,
-      boxShadow: "0 -4px 24px rgba(0,0,0,0.10)",
-      animation: "slideUp 0.18s ease",
-    }}>
-      <button onClick={onClear} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--text3)", fontSize: 20, padding: "4px 6px", flexShrink: 0 }}>✕</button>
-      <span style={{ flex: 1, fontSize: 14, fontWeight: 700, color: "var(--text)" }}>{selected} selected</span>
-      <button onClick={onCopy} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2, background: "none", border: "none", cursor: "pointer", color: "var(--text2)", fontSize: 11, padding: "4px 10px" }}>
-        <span style={{ fontSize: 20 }}>📋</span>Copy
-      </button>
-      <button onClick={onShare} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2, background: "none", border: "none", cursor: "pointer", color: "var(--text2)", fontSize: 11, padding: "4px 10px" }}>
-        <span style={{ fontSize: 20 }}>📤</span>Share
-      </button>
-      <button onClick={onDelete} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2, background: "none", border: "none", cursor: "pointer", color: "var(--red)", fontSize: 11, padding: "4px 10px" }}>
-        <span style={{ fontSize: 20 }}>🗑️</span>Delete
-      </button>
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-sheet" onClick={e=>e.stopPropagation()}>
+        <div className="modal-handle"/>
+        <div className="modal-title">Add Tag</div>
+        <div style={{display:"flex",gap:8,marginBottom:12}}>
+          <input
+            className="modal-input"
+            style={{margin:0,flex:1}}
+            placeholder="Type tag name..."
+            value={val}
+            onChange={e=>setVal(e.target.value)}
+            onKeyDown={e=>{ if(e.key==="Enter") add(val); }}
+            autoFocus
+          />
+          <button className="btn-create" style={{flex:"none",padding:"0 18px",margin:0}} onClick={()=>add(val)} disabled={!val.trim()}>Add</button>
+        </div>
+        <p style={{fontSize:11,fontWeight:700,color:"var(--text4)",textTransform:"uppercase",letterSpacing:1,marginBottom:8}}>Quick Tags</p>
+        <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:4}}>
+          {QUICK.filter(q=>!(existingTags||[]).includes(q)).map(q=>(
+            <button key={q} onClick={()=>add(q)}
+              style={{padding:"5px 12px",border:"1.5px solid var(--border)",borderRadius:20,background:"var(--bg3)",color:"var(--text2)",fontSize:12,fontWeight:600,cursor:"pointer",transition:"all 0.15s"}}>
+              {q}
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
 
-// ─── Multi-image preview strip (WhatsApp style) ───────────────────────────────
+// ── Bulk Delete Confirmation ──────────────────────────────────────────────────
+function BulkDeleteModal({ count, onConfirm, onCancel }) {
+  return (
+    <div className="modal-overlay" onClick={onCancel}>
+      <div className="modal-sheet" onClick={e=>e.stopPropagation()}>
+        <div className="modal-handle"/>
+        <div style={{textAlign:"center",padding:"8px 0 22px"}}>
+          <div style={{
+            width:72, height:72,
+            background:"var(--red-bg)",
+            border:"1px solid rgba(220,38,38,0.18)",
+            borderRadius:22, display:"flex", alignItems:"center", justifyContent:"center",
+            fontSize:32, margin:"0 auto 16px",
+          }}>🗑️</div>
+          <p style={{fontSize:17,fontWeight:800,color:"var(--text)",marginBottom:8,letterSpacing:"-0.3px"}}>Delete {count} item{count>1?"s":""}?</p>
+          <p style={{fontSize:13,color:"var(--text3)",lineHeight:1.6,maxWidth:260,margin:"0 auto"}}>This cannot be undone. All selected resources will be permanently removed.</p>
+        </div>
+        <div className="modal-actions">
+          <button className="btn-cancel" onClick={onCancel}>Cancel</button>
+          <button onClick={onConfirm} style={{flex:1,padding:"13px",border:"none",borderRadius:12,fontSize:14,fontWeight:700,color:"#fff",background:"linear-gradient(135deg,#dc2626,#b91c1c)",cursor:"pointer",boxShadow:"0 4px 14px rgba(220,38,38,0.32)"}}>Delete {count>1?count+" items":"item"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Selection bar ─────────────────────────────────────────────────────────────
+function SelectionBar({ selected, onCopy, onDelete, onShare, onMove, onTag, onClear }) {
+  return (
+    <div className="selection-bar">
+      <button onClick={onClear} className="btn-icon">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+          <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+      </button>
+      <span style={{ flex:1, fontSize:13, fontWeight:700, color:"var(--text)" }}>{selected} selected</span>
+      <button className="sel-btn tag"   onClick={onTag}  ><span className="sel-btn-icon">🏷️</span>Tag</button>
+      <button className="sel-btn move"  onClick={onMove} ><span className="sel-btn-icon">📂</span>Move</button>
+      <button className="sel-btn"       onClick={onShare}><span className="sel-btn-icon">📤</span>Share</button>
+      <button className="sel-btn danger" onClick={onDelete}><span className="sel-btn-icon">🗑️</span>Delete</button>
+    </div>
+  );
+}
+
+// ── PC right-click context menu ───────────────────────────────────────────────
+function PcContextMenu({ x, y, res, onClose, onSelect, onEdit, onStar, onPin, onTag, onMove, onCopy, onCopyText, onCopyImg, onShare, onDownload, onDelete, onOpenLink }) {
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (ref.current) {
+      const rect = ref.current.getBoundingClientRect();
+      const vw = window.innerWidth, vh = window.innerHeight;
+      if (x + rect.width > vw)  ref.current.style.left = (vw - rect.width - 8) + "px";
+      if (y + rect.height > vh) ref.current.style.top  = (vh - rect.height - 8) + "px";
+    }
+    // Fix #4/#6: Use mousedown, not contextmenu, to close
+    const close = (e) => { if (!ref.current?.contains(e.target)) onClose(); };
+    document.addEventListener("mousedown", close, { once: true });
+    return () => document.removeEventListener("mousedown", close);
+  }, [onClose]);
+
+  const item = (icon, label, action, danger = false) => (
+    <div className={`pc-context-item${danger ? " danger" : ""}`} onMouseDown={e => { e.preventDefault(); e.stopPropagation(); action(); onClose(); }}>
+      <span style={{ fontSize: 14, width: 18, textAlign: "center" }}>{icon}</span> {label}
+    </div>
+  );
+
+  return (
+    <div ref={ref} className="pc-context-menu" style={{ left: x, top: y }} onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}>
+      {item("☑️", "Select", onSelect)}
+      {(res.type === "text" || res.type === "link") && item("✏️", "Edit", onEdit)}
+      <div className="pc-context-sep"/>
+      {item("📂", "Move to topic", onMove)}
+      {item("🗂️", "Copy to topic", onCopy)}
+      {item("🏷️", "Add tag", onTag)}
+      {item(res.isStarred ? "💔" : "⭐", res.isStarred ? "Remove star" : "Star this", onStar)}
+      {item("📌", res.isPinned ? "Unpin" : "Pin to top", onPin)}
+      <div className="pc-context-sep"/>
+      {res.type === "text" && item("📋", "Copy text", onCopyText)}
+{res.type === "link" && item("🔗", "Copy link", onCopyText)}
+      {res.type === "image" && item("📋", "Copy image", onCopyImg)}
+      {item("📤", "Share", onShare)}
+      {res.fileUrl && item("📥", "Download", onDownload)}
+      {res.type === "link" && item("🌐", "Open link", onOpenLink)}
+      <div className="pc-context-sep"/>
+      {item("🗑️", "Delete", onDelete, true)}
+    </div>
+  );
+}
+
+// ── Multi-file preview — WhatsApp style ───────────────────────────────────────
 function MultiPreview({ files, quality, onQualityChange, onRemove, onSend, onCancel }) {
   const [currentIdx, setCurrentIdx] = useState(0);
-  const [caption, setCaption] = useState("");
+  const [caption, setCaption]       = useState("");
+  const inputRef = useRef(null);
 
-  const cur = files[currentIdx];
+  useEffect(() => { inputRef.current?.focus(); }, []);
+
+  const cur = files[Math.min(currentIdx, files.length - 1)];
   const isImg = cur?.type.startsWith("image/");
+  const isAudio = cur?.type.startsWith("audio/");
+
+  const urlCache = useRef({});
+  const getUrl = (f, i) => {
+    if (!urlCache.current[i]) urlCache.current[i] = URL.createObjectURL(f);
+    return urlCache.current[i];
+  };
+  useEffect(() => () => {
+    Object.values(urlCache.current).forEach(URL.revokeObjectURL);
+    urlCache.current = {};
+  }, []);
 
   return (
     <div className="modal-overlay" onClick={onCancel}>
-      <div className="modal-sheet" onClick={e => e.stopPropagation()} style={{ paddingBottom: "env(safe-area-inset-bottom, 16px)", maxHeight: "90dvh", display: "flex", flexDirection: "column" }}>
-        <div className="modal-handle" />
-        <div className="modal-title" style={{ marginBottom: 10 }}>
-          Send {files.length} file{files.length > 1 ? "s" : ""}
+      <div className="modal-sheet" onClick={e => e.stopPropagation()}
+        style={{ paddingBottom:"max(16px,env(safe-area-inset-bottom))", maxHeight:"92dvh", display:"flex", flexDirection:"column" }}>
+        <div className="modal-handle"/>
+        <div className="modal-title" style={{ marginBottom:10 }}>
+          {files.length > 1 ? `Send ${files.length} files` : "Send file"}
         </div>
 
         {/* Main preview */}
-        <div style={{ borderRadius: "var(--radius)", overflow: "hidden", marginBottom: 10, background: "var(--bg2)", border: "1px solid var(--border)", flexShrink: 0 }}>
-          {isImg ? (
-            <img src={URL.createObjectURL(cur)} alt="preview"
-              style={{ width: "100%", maxHeight: 220, objectFit: "contain", display: "block" }} />
-          ) : (
-            <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "14px" }}>
-              <div style={{ width: 44, height: 44, borderRadius: 12, background: cur?.type === "application/pdf" ? "#FFF0EF" : "var(--bg3)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 22 }}>
-                {cur?.type === "application/pdf" ? "📕" : "📄"}
-              </div>
-              <div>
-                <p style={{ fontSize: 13, fontWeight: 600, color: "var(--text)" }}>{cur?.name}</p>
-                <p style={{ fontSize: 11, color: "var(--text3)" }}>{cur ? (cur.size / 1024 / 1024).toFixed(2) + " MB" : ""}</p>
-              </div>
-            </div>
-          )}
+        <div style={{ borderRadius:"var(--r)", overflow:"hidden", marginBottom:10, background:"var(--bg3)", border:"1px solid var(--border)", flexShrink:0, minHeight:100 }}>
+          {isImg
+            ? <img src={getUrl(cur, currentIdx)} alt="preview" style={{ width:"100%", maxHeight:220, objectFit:"contain", display:"block" }}/>
+            : cur?.type.startsWith("video/")
+              ? <video src={getUrl(cur, currentIdx)} controls preload="metadata"
+                  style={{ width:"100%", maxHeight:220, display:"block", background:"#000" }}/>
+              : isAudio
+                // Fix #2: Audio preview in upload modal
+                ? <div style={{ display:"flex", flexDirection:"column", alignItems:"center", gap:12, padding:20 }}>
+                    <div style={{ width:54, height:54, borderRadius:16, background:"var(--purple-bg)", display:"flex", alignItems:"center", justifyContent:"center", fontSize:24 }}>🎵</div>
+                    <p style={{ fontSize:13, fontWeight:600, color:"var(--text)", textAlign:"center", maxWidth:220, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{cur?.name}</p>
+                    <audio src={getUrl(cur, currentIdx)} controls preload="metadata" style={{ width:"100%", maxWidth:260 }}/>
+                  </div>
+                : <div style={{ display:"flex", alignItems:"center", gap:12, padding:16 }}>
+                    <div style={{ width:44, height:44, borderRadius:12,
+                      background: cur?.type==="application/pdf" ? "var(--red-bg)" : "var(--bg3)",
+                      display:"flex", alignItems:"center", justifyContent:"center", fontSize:20 }}>
+                      {cur?.type==="application/pdf" ? "📕" : "📄"}
+                    </div>
+                    <div>
+                      <p style={{ fontSize:14, fontWeight:600, color:"var(--text)" }}>{cur?.name}</p>
+                      <p style={{ fontSize:12, color:"var(--text3)" }}>{cur ? (cur.size/1024/1024).toFixed(2)+" MB" : ""}</p>
+                    </div>
+                  </div>
+          }
         </div>
 
-        {/* Thumbnail strip (WhatsApp style) */}
+        {/* Thumbnail strip */}
         {files.length > 1 && (
-          <div style={{ display: "flex", gap: 6, overflowX: "auto", marginBottom: 10, paddingBottom: 2, flexShrink: 0 }}>
+          <div style={{ display:"flex",gap:6,overflowX:"auto",marginBottom:10,paddingBottom:2,flexShrink:0 }}>
             {files.map((f, i) => (
-              <div key={i} onClick={() => setCurrentIdx(i)} style={{
-                position: "relative", flexShrink: 0, width: 52, height: 52,
-                borderRadius: 10, overflow: "hidden",
-                border: `2px solid ${currentIdx === i ? "var(--green)" : "var(--border)"}`,
-                cursor: "pointer",
-              }}>
+              <div key={i} onClick={() => setCurrentIdx(i)}
+                style={{ position:"relative",flexShrink:0,width:52,height:52,borderRadius:10,overflow:"hidden",cursor:"pointer",
+                  border:`2.5px solid ${currentIdx===i?"var(--green)":"var(--border)"}`,transition:"border-color 0.15s" }}>
                 {f.type.startsWith("image/")
-                  ? <img src={URL.createObjectURL(f)} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                  : <div style={{ width: "100%", height: "100%", background: "var(--bg3)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 20 }}>
-                      {f.type === "application/pdf" ? "📕" : "📄"}
+                  ? <img src={getUrl(f,i)} alt="" style={{ width:"100%",height:"100%",objectFit:"cover" }}/>
+                  : <div style={{ width:"100%",height:"100%",background:"var(--bg3)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:20 }}>
+                      {f.type==="application/pdf"?"📕":f.type.startsWith("video/")?"🎬":f.type.startsWith("audio/")?"🎵":"📄"}
                     </div>
                 }
-                <button onClick={e => { e.stopPropagation(); onRemove(i); if (currentIdx >= files.length - 1) setCurrentIdx(Math.max(0, files.length - 2)); }}
-                  style={{ position: "absolute", top: 1, right: 1, width: 16, height: 16, borderRadius: "50%", background: "rgba(0,0,0,0.6)", color: "#fff", border: "none", cursor: "pointer", fontSize: 9, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                  ✕
-                </button>
+                <button onClick={e => {
+                  e.stopPropagation();
+                  URL.revokeObjectURL(urlCache.current[i]);
+                  delete urlCache.current[i];
+                  onRemove(i);
+                  setCurrentIdx(prev => Math.min(prev, files.length - 2));
+                }} style={{ position:"absolute",top:2,right:2,width:16,height:16,borderRadius:"50%",background:"rgba(0,0,0,.65)",color:"#fff",border:"none",cursor:"pointer",fontSize:9,display:"flex",alignItems:"center",justifyContent:"center" }}>✕</button>
               </div>
             ))}
           </div>
         )}
 
         {/* Caption */}
-        <input
-          className="modal-input"
+        <input ref={inputRef} className="modal-input"
           placeholder="Add a caption (optional)..."
-          value={caption}
-          onChange={e => setCaption(e.target.value)}
-          onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); onSend(caption); } }}
-          style={{ marginBottom: 10, flexShrink: 0 }}
+          value={caption} onChange={e => setCaption(e.target.value)}
+          onKeyDown={e => { if (e.key==="Enter") { e.preventDefault(); onSend(caption); } }}
+          style={{ marginBottom:10,flexShrink:0 }}
         />
 
-        {/* Quality (images only) */}
+        {/* HD / Compressed */}
         {files.some(f => f.type.startsWith("image/")) && (
-          <div style={{ display: "flex", gap: 8, marginBottom: 12, flexShrink: 0 }}>
-            {["hd", "compressed"].map(q => (
+          <div style={{ display:"flex",gap:8,marginBottom:12,flexShrink:0 }}>
+            {["hd","compressed"].map(q => (
               <button key={q} onClick={() => onQualityChange(q)}
-                style={{ flex: 1, padding: "9px", border: `2px solid ${quality === q ? "var(--green)" : "var(--border)"}`, borderRadius: 10, background: quality === q ? "var(--green-bg)" : "var(--bg2)", fontSize: 13, fontWeight: 600, color: quality === q ? "var(--green)" : "var(--text2)", cursor: "pointer", transition: "all 0.15s" }}>
-                {q === "hd" ? "🔷 HD" : "⚡ Compressed"}
+                style={{ flex:1,padding:"9px",border:`2px solid ${quality===q?"var(--green)":"var(--border)"}`,borderRadius:10,
+                  background:quality===q?"var(--green-bg)":"var(--bg3)",fontSize:13,fontWeight:600,
+                  color:quality===q?"var(--green)":"var(--text3)",cursor:"pointer",transition:"all 0.15s" }}>
+                {q==="hd"?"🔷 HD (Original)":"⚡ Compressed"}
               </button>
             ))}
           </div>
         )}
 
-        <div className="modal-actions" style={{ flexShrink: 0 }}>
+        <div className="modal-actions" style={{ flexShrink:0 }}>
           <button className="btn-cancel" onClick={onCancel}>Cancel</button>
           <button className="btn-create" onClick={() => onSend(caption)}>
-            Send {files.length > 1 ? `(${files.length})` : ""}
+            Send{files.length>1?` (${files.length})`:""}
           </button>
         </div>
       </div>
@@ -184,177 +310,1013 @@ function MultiPreview({ files, quality, onQualityChange, onRemove, onSend, onCan
   );
 }
 
-// ─── Resource Bubble ──────────────────────────────────────────────────────────
-function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, selectionMode }) {
-  const [showMenu, setShowMenu] = useState(false);
-  const [imgPreview, setImgPreview] = useState(false);
-  const [editModal, setEditModal] = useState(false);
-  const [editText, setEditText] = useState("");
-  const pressTimer = useRef(null);
-  const didLong = useRef(false);
+// ── Audio Player bubble ───────────────────────────────────────────────────────
+// Fix #2/#3: Full audio player with play/pause, duration, progress
+function AudioPlayerBubble({ res }) {
+  const audioRef = useRef(null);
+  const [playing, setPlaying] = useState(false);
+  const [duration, setDuration] = useState(0);
+  const [current, setCurrent]   = useState(0);
 
-  const startPress = (e) => {
-    if (["IMG", "A", "BUTTON"].includes(e.target.tagName)) return;
-    didLong.current = false;
-    pressTimer.current = setTimeout(() => {
-      didLong.current = true;
-      if (selectionMode) {
-        onSelect(res.id);
+  const toggle = (e) => {
+    e.stopPropagation();
+    const a = audioRef.current;
+    if (!a) return;
+    if (playing) { a.pause(); setPlaying(false); }
+    else { a.play(); setPlaying(true); }
+  };
+
+  const fmt = (s) => {
+    if (!s || !isFinite(s)) return "0:00";
+    const m = Math.floor(s/60), sec = Math.floor(s%60);
+    return `${m}:${sec.toString().padStart(2,"0")}`;
+  };
+
+  const pct = duration > 0 ? (current / duration) * 100 : 0;
+
+  return (
+    <div style={{ minWidth:210, padding:"2px 0" }} onClick={e=>e.stopPropagation()}>
+      <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+        {/* Play/Pause button */}
+        <button
+          onClick={toggle}
+          style={{
+            width:38, height:38, borderRadius:"50%", border:"none",
+            background: playing ? "var(--green)" : "var(--bg3)",
+            color: playing ? "#fff" : "var(--text2)",
+            display:"flex", alignItems:"center", justifyContent:"center",
+            cursor:"pointer", flexShrink:0, fontSize:16,
+            transition:"background 0.15s",
+            boxShadow: playing ? "0 3px 10px var(--green-shadow)" : "none",
+          }}
+        >
+          {playing ? "⏸" : "▶"}
+        </button>
+
+        {/* Waveform / progress */}
+        <div style={{ flex:1 }}>
+          <p style={{ fontSize:12, fontWeight:600, color:"var(--text)", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", marginBottom:5 }}>{res.fileName}</p>
+          <div
+            style={{ height:4, background:"var(--border2)", borderRadius:2, overflow:"hidden", cursor:"pointer" }}
+            onClick={e => {
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              const ratio = (e.clientX - rect.left) / rect.width;
+              if (audioRef.current && duration) {
+                audioRef.current.currentTime = ratio * duration;
+              }
+            }}
+          >
+            <div style={{ height:"100%", width:`${pct}%`, background:"var(--green)", borderRadius:2, transition:"width 0.1s linear" }}/>
+          </div>
+          <div style={{ display:"flex", justifyContent:"space-between", marginTop:3 }}>
+            <span style={{ fontSize:10, color:"var(--text4)" }}>{fmt(current)}</span>
+            <span style={{ fontSize:10, color:"var(--text4)" }}>{fmt(duration)}</span>
+          </div>
+        </div>
+      </div>
+
+      {res.caption && <p className="bubble-caption" style={{ marginTop:6 }}>{res.caption}</p>}
+
+      <audio
+        ref={audioRef}
+        src={res.fileUrl}
+        preload="metadata"
+        onLoadedMetadata={e => setDuration(e.target.duration)}
+        onTimeUpdate={e => setCurrent(e.target.currentTime)}
+        onEnded={() => { setPlaying(false); setCurrent(0); if (audioRef.current) audioRef.current.currentTime = 0; }}
+        style={{ display:"none" }}
+      />
+    </div>
+  );
+}
+
+
+// ── Group Bubble — WhatsApp-style gallery for multi-file uploads ──────────────
+// Fix #7: Groups same-groupId resources into a single gallery card
+// Fix: Full swipe-to-navigate image viewer
+function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, selectionMode }) {
+  // null = closed, number = index of open image
+  const [previewIdx, setPreviewIdx] = useState(null);
+  const allSelected = items.every(r => selectedIds.has(r.id));
+  const someSelected = items.some(r => selectedIds.has(r.id));
+  const firstTs = items[0]?.createdAt;
+
+  const fmt = ts => ts ? ts.toDate().toLocaleTimeString("en", { hour:"2-digit", minute:"2-digit" }) : "";
+
+  const images = items.filter(r => r.type === "image");
+  const others = items.filter(r => r.type !== "image");
+  const caption = items.find(r => r.caption)?.caption || "";
+
+  // ── Swipe + Pinch-to-zoom state ─────────────────────────────────────────
+  const swipeStartX  = useRef(null);
+  const swipeStartY  = useRef(null);
+  const pinchStartDist = useRef(null);
+  const pinchStartScale = useRef(1);
+  const [swipeDelta, setSwipeDelta] = useState(0);
+  const [swiping,    setSwiping]    = useState(false);
+  const [zoom,       setZoom]       = useState(1);
+  const [zoomOrigin, setZoomOrigin] = useState({ x: 50, y: 50 }); // percent
+
+  const openPreview  = (idx) => { setPreviewIdx(idx); setSwipeDelta(0); setZoom(1); };
+  const closePreview = () => { setPreviewIdx(null); setSwipeDelta(0); setSwiping(false); setZoom(1); };
+
+  const goPrev = (e) => {
+    if (zoom > 1) return; // don't navigate while zoomed
+    e?.stopPropagation();
+    setPreviewIdx(i => (i - 1 + images.length) % images.length);
+    setSwipeDelta(0); setZoom(1);
+  };
+  const goNext = (e) => {
+    if (zoom > 1) return;
+    e?.stopPropagation();
+    setPreviewIdx(i => (i + 1) % images.length);
+    setSwipeDelta(0); setZoom(1);
+  };
+
+  // ── Touch: distinguishes 1-finger swipe vs 2-finger pinch ───────────────
+  const onPreviewTouchStart = (e) => {
+    if (e.touches.length === 2) {
+      // Pinch start — record initial distance & current scale
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchStartDist.current  = Math.hypot(dx, dy);
+      pinchStartScale.current = zoom;
+      // Origin = midpoint of two fingers, as percent of screen
+      const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const my = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      setZoomOrigin({ x: (mx / window.innerWidth) * 100, y: (my / window.innerHeight) * 100 });
+      swipeStartX.current = null; // cancel any pending swipe
+    } else {
+      swipeStartX.current = e.touches[0].clientX;
+      swipeStartY.current = e.touches[0].clientY;
+      setSwiping(false);
+      setSwipeDelta(0);
+    }
+  };
+
+  const onPreviewTouchMove = (e) => {
+    if (e.touches.length === 2) {
+      // ── Pinch ────────────────────────────────────────────────────────────
+      e.preventDefault();
+      if (pinchStartDist.current === null) return;
+      const dx   = e.touches[0].clientX - e.touches[1].clientX;
+      const dy   = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy);
+      const raw  = pinchStartScale.current * (dist / pinchStartDist.current);
+      setZoom(Math.min(Math.max(raw, 1), 5)); // clamp 1–5×
+    } else if (e.touches.length === 1) {
+      // ── Swipe (only when not zoomed) ─────────────────────────────────────
+      if (zoom > 1 || swipeStartX.current === null) return;
+      const dx = e.touches[0].clientX - swipeStartX.current;
+      const dy = Math.abs(e.touches[0].clientY - swipeStartY.current);
+      if (dy > Math.abs(dx)) return;
+      e.preventDefault();
+      setSwiping(true);
+      setSwipeDelta(dx);
+    }
+  };
+
+  const onPreviewTouchEnd = (e) => {
+    pinchStartDist.current = null;
+    if (e.touches.length === 0) {
+      // Double-tap to reset zoom
+      // (handled separately via onClick counter if needed)
+      if (zoom < 1.05) {
+        // swipe navigation
+        if (Math.abs(swipeDelta) > 60) {
+          swipeDelta < 0 ? goNext() : goPrev();
+        }
       } else {
-        setShowMenu(true);
+        // When zoomed, light tap (no drag) resets zoom
+        if (Math.abs(swipeDelta) < 5) setZoom(1);
       }
+      setSwipeDelta(0);
+      setSwiping(false);
+      swipeStartX.current = null;
+    }
+  };
+
+  // Double-tap to zoom toggle
+  const lastTap = useRef(0);
+  const onPreviewDoubleTap = (e) => {
+    e.stopPropagation();
+    const now = Date.now();
+    if (now - lastTap.current < 300) {
+      // double tap
+      setZoom(prev => prev > 1 ? 1 : 2.5);
+      const rect = e.currentTarget.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * 100;
+      const y = ((e.clientY - rect.top)  / rect.height) * 100;
+      setZoomOrigin({ x, y });
+    }
+    lastTap.current = now;
+  };
+
+  // Keyboard arrow navigation
+  useEffect(() => {
+    if (previewIdx === null) return;
+    const h = (e) => {
+      if (e.key === "ArrowLeft")  goPrev();
+      if (e.key === "ArrowRight") goNext();
+      if (e.key === "Escape")     closePreview();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [previewIdx, zoom]);
+
+  // Mouse wheel zoom (desktop)
+  const onPreviewWheel = (e) => {
+    e.preventDefault();
+    setZoom(prev => Math.min(Math.max(prev - e.deltaY * 0.004, 1), 5));
+  };
+
+  // ── Long press to select ─────────────────────────────────────────────────
+  const pressTimer = useRef(null);
+  const startPress = () => {
+    pressTimer.current = setTimeout(() => {
+      if (navigator.vibrate) navigator.vibrate(50);
+      items.forEach(r => onSelect(r.id));
     }, 500);
   };
-  const endPress = () => { clearTimeout(pressTimer.current); pressTimer.current = null; };
+  const endPress = () => clearTimeout(pressTimer.current);
 
-  const handleClick = (e) => {
-    if (didLong.current) return;
-    if (selectionMode) { onSelect(res.id); return; }
-  };
+  // ── Image grid ───────────────────────────────────────────────────────────
+  const imgStyle = (extra={}) => ({
+    width:"100%", height:"100%", objectFit:"cover",
+    display:"block", cursor:"zoom-in", borderRadius:0,
+    ...extra,
+  });
 
-  const update = (data) => updateDoc(doc(db, "users", uid, "topics", topicId, "resources", res.id), data);
+  const renderImageGrid = () => {
+    const n = images.length;
+    if (n === 0) return null;
 
-  const shareResource = async () => {
-    const shareData = {};
-    if (res.type === "text") { shareData.text = res.content; shareData.title = "Note from Chatself"; }
-    else if (res.type === "link") { shareData.url = res.content; shareData.title = res.linkTitle || "Link from Chatself"; }
-    else if (res.fileUrl) { shareData.url = res.fileUrl; shareData.title = res.fileName || "File from Chatself"; }
-    if (navigator.share && (shareData.text || shareData.url)) {
-      try { await navigator.share(shareData); } catch {}
-    } else {
-      navigator.clipboard.writeText(shareData.url || shareData.text || "");
-      showToast("📋 Copied to clipboard");
-    }
-    setShowMenu(false);
-  };
-
-  const contentEl = () => {
-    if (res.type === "text") return <div className="bubble-text"><p>{res.content}</p></div>;
-    if (res.type === "image") return (
-      <div className="bubble-img">
-        <img src={res.fileUrl} alt="" onClick={() => { if (!selectionMode) setImgPreview(true); }} style={{ cursor: selectionMode ? "pointer" : "zoom-in" }} loading="lazy" />
-        {res.caption ? <p style={{ fontSize: 13, color: "var(--text)", padding: "6px 2px 2px", lineHeight: 1.4 }}>{res.caption}</p> : null}
+    if (n === 1) return (
+      <div style={{ maxWidth:240 }}>
+        <img src={images[0].fileUrl} alt="" loading="lazy"
+          style={{ ...imgStyle(), borderRadius:12, maxHeight:220, width:"100%", objectFit:"cover" }}
+          onClick={() => openPreview(0)}/>
       </div>
     );
-    if (res.type === "pdf" || res.type === "file") return (
-      <div>
-        <div className="bubble-file" onClick={() => { if (!selectionMode) { window.open(res.fileUrl, "_blank", "noopener,noreferrer"); } }}>
-          <div className={`file-icon-wrap${res.type === "pdf" ? " pdf" : ""}`}>{res.type === "pdf" ? "📕" : "📄"}</div>
-          <div className="file-info">
-            <p>{res.fileName}</p>
-            <span>{res.fileSize ? (res.fileSize / 1024 / 1024).toFixed(1) + " MB" : ""} · tap to open</span>
+
+    if (n === 2) return (
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:2, borderRadius:12, overflow:"hidden", maxWidth:260 }}>
+        {images.map((img, i) => (
+          <div key={i} style={{ height:140, overflow:"hidden" }}>
+            <img src={img.fileUrl} alt="" loading="lazy" style={imgStyle()} onClick={() => openPreview(i)}/>
           </div>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" strokeWidth="2" strokeLinecap="round" style={{ flexShrink: 0 }}>
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
-          </svg>
+        ))}
+      </div>
+    );
+
+    if (n === 3) return (
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gridTemplateRows:"140px 140px", gap:2, borderRadius:12, overflow:"hidden", maxWidth:260 }}>
+        <div style={{ gridRow:"1 / 3", overflow:"hidden" }}>
+          <img src={images[0].fileUrl} alt="" loading="lazy" style={{ ...imgStyle(), height:"100%" }} onClick={() => openPreview(0)}/>
         </div>
-        {res.caption ? <p style={{ fontSize: 13, color: "var(--text)", padding: "6px 6px 2px", lineHeight: 1.4 }}>{res.caption}</p> : null}
+        {images.slice(1).map((img, i) => (
+          <div key={i} style={{ overflow:"hidden" }}>
+            <img src={img.fileUrl} alt="" loading="lazy" style={imgStyle()} onClick={() => openPreview(i+1)}/>
+          </div>
+        ))}
       </div>
     );
-    if (res.type === "link") return (
-      <div className="bubble-link" onClick={() => { if (!selectionMode) window.open(res.content, "_blank"); }}>
-        {res.linkImage && <img src={res.linkImage} alt="" className="link-preview-img" onError={e => e.target.style.display = "none"} />}
-        <div className="link-domain-chip">🔗 {res.linkDomain || (() => { try { return new URL(res.content).hostname.replace("www.", ""); } catch { return ""; } })()}</div>
-        <div className="link-title">{res.linkTitle || res.content}</div>
-        {res.linkDescription && <div className="link-desc">{res.linkDescription.slice(0, 100)}</div>}
+
+    // 4+ → 2×2 grid, last cell shows +N overlay
+    const shown = images.slice(0, 4);
+    const extra = images.length - 4;
+    return (
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:2, borderRadius:12, overflow:"hidden", maxWidth:260 }}>
+        {shown.map((img, i) => (
+          <div key={i} style={{ height:120, overflow:"hidden", position:"relative" }}>
+            <img src={img.fileUrl} alt="" loading="lazy" style={imgStyle()} onClick={() => openPreview(i)}/>
+            {i === 3 && extra > 0 && (
+              <div style={{ position:"absolute", inset:0, background:"rgba(0,0,0,0.55)",
+                display:"flex", alignItems:"center", justifyContent:"center",
+                fontSize:22, fontWeight:800, color:"#fff", cursor:"pointer" }}
+                onClick={() => openPreview(4)}>
+                +{extra}
+              </div>
+            )}
+          </div>
+        ))}
       </div>
     );
-    return null;
   };
 
   return (
     <>
       <div
-        className={`bubble${res.isStarred ? " bubble-starred" : ""}${res.isPinned ? " bubble-pinned" : ""}${isSelected ? " bubble-selected" : ""}`}
-        style={isSelected ? { outline: "2px solid var(--green)", outlineOffset: 2, background: "var(--green-bg)" } : {}}
+        className={`bubble${allSelected ? " bubble-selected" : ""}`}
+        style={{
+          padding: images.length > 0 ? "4px" : "10px 12px",
+          borderRadius:18, borderBottomRightRadius:4,
+          maxWidth:"84%", alignSelf:"flex-end", position:"relative",
+          WebkitTouchCallout:"none", WebkitUserSelect:"none", userSelect:"none",
+          cursor:"pointer",
+        }}
+        onTouchStart={startPress}
+        onTouchEnd={endPress}
+        onContextMenu={e => { e.preventDefault(); e.stopPropagation(); items.forEach(r => onSelect(r.id)); }}
+        onClick={() => { if (selectionMode) items.forEach(r => onSelect(r.id)); }}
+      >
+        {someSelected && (
+          <div style={{ position:"absolute", top:6, right:6, zIndex:2,
+            width:20, height:20, borderRadius:"50%",
+            background:allSelected?"var(--green)":"var(--border2)",
+            border:"2px solid #fff", display:"flex", alignItems:"center", justifyContent:"center",
+            fontSize:11, color:"#fff", fontWeight:700 }}>
+            {allSelected ? "✓" : ""}
+          </div>
+        )}
+
+        {renderImageGrid()}
+
+        {others.length > 0 && (
+          <div style={{ padding:images.length>0?"8px 6px 4px":"0", display:"flex", flexDirection:"column", gap:6 }}>
+            {others.map((r, i) => (
+              <div key={i} style={{ display:"flex", alignItems:"center", gap:10, cursor:"pointer" }}
+                onClick={() => window.open(r.fileUrl, "_blank")}>
+                <div style={{ width:36, height:36, borderRadius:10, flexShrink:0,
+                  background:r.type==="pdf"?"var(--red-bg)":r.type==="audio"?"var(--purple-bg)":"var(--bg3)",
+                  display:"flex", alignItems:"center", justifyContent:"center", fontSize:17 }}>
+                  {r.type==="pdf"?"📕":r.type==="audio"?"🎵":r.type==="video"?"🎬":"📄"}
+                </div>
+                <div style={{ flex:1, minWidth:0 }}>
+                  <p style={{ fontSize:12, fontWeight:600, color:"var(--text)", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{r.fileName}</p>
+                  <p style={{ fontSize:10, color:"var(--text3)" }}>{r.fileSize?(r.fileSize/1024/1024).toFixed(1)+" MB":""}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div style={{ padding:images.length>0?"6px 8px 4px":"4px 0 0" }}>
+          {caption && <p style={{ fontSize:13, color:"var(--text2)", marginBottom:4, lineHeight:1.4 }}>{caption}</p>}
+          <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between" }}>
+            <span style={{ fontSize:10, color:"var(--text4)", fontWeight:600 }}>📎 {items.length} files</span>
+            <span className="bubble-time" style={{ margin:0 }}>{fmt(firstTs)}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* ── Full-screen swipeable image viewer ── */}
+      {previewIdx !== null && images.length > 0 && (
+        <div
+          className="img-overlay"
+          onClick={zoom > 1 ? undefined : closePreview}
+          onTouchStart={onPreviewTouchStart}
+          onTouchMove={onPreviewTouchMove}
+          onTouchEnd={onPreviewTouchEnd}
+          onWheel={onPreviewWheel}
+          style={{ flexDirection:"column", justifyContent:"center" }}
+        >
+          {/* Image with swipe translate */}
+          <div style={{ position:"relative", display:"flex", alignItems:"center", justifyContent:"center",
+            width:"100%", height:"100%", overflow:"hidden" }}>
+            <img
+              src={images[previewIdx].fileUrl}
+              alt=""
+              onClick={onPreviewDoubleTap}
+              style={{
+                maxWidth:"92%", maxHeight:"82%", objectFit:"contain", borderRadius:8,
+                transform: zoom > 1
+                  ? `scale(${zoom})`
+                  : `translateX(${swiping ? swipeDelta : 0}px)`,
+                transformOrigin: zoom > 1
+                  ? `${zoomOrigin.x}% ${zoomOrigin.y}%`
+                  : "center center",
+                transition: (swiping || zoom > 1) ? "none" : "transform 0.22s cubic-bezier(.4,0,.2,1)",
+                userSelect:"none", WebkitUserSelect:"none",
+                cursor: zoom > 1 ? "zoom-out" : "zoom-in",
+              }}
+            />
+
+            {/* Left arrow */}
+            {images.length > 1 && (
+              <button
+                onClick={goPrev}
+                style={{
+                  position:"absolute", left:12, top:"50%", transform:"translateY(-50%)",
+                  width:38, height:38, borderRadius:"50%",
+                  background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)",
+                  color:"#fff", fontSize:18, cursor:"pointer",
+                  display:"flex", alignItems:"center", justifyContent:"center",
+                  backdropFilter:"blur(8px)", transition:"background 0.15s",
+                }}
+              >‹</button>
+            )}
+
+            {/* Right arrow */}
+            {images.length > 1 && (
+              <button
+                onClick={goNext}
+                style={{
+                  position:"absolute", right:12, top:"50%", transform:"translateY(-50%)",
+                  width:38, height:38, borderRadius:"50%",
+                  background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)",
+                  color:"#fff", fontSize:18, cursor:"pointer",
+                  display:"flex", alignItems:"center", justifyContent:"center",
+                  backdropFilter:"blur(8px)", transition:"background 0.15s",
+                }}
+              >›</button>
+            )}
+          </div>
+
+          {/* Close button */}
+          <button className="img-close" onClick={closePreview}>✕</button>
+
+          {/* Zoom reset button — only shows when zoomed in */}
+          {zoom > 1 && (
+            <button
+              onClick={e => { e.stopPropagation(); setZoom(1); }}
+              style={{
+                position:"absolute", top:16, left:16,
+                background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)",
+                borderRadius:20, color:"#fff", fontSize:12, fontWeight:700,
+                padding:"5px 13px", cursor:"pointer", backdropFilter:"blur(8px)",
+              }}
+            >
+              {zoom.toFixed(1)}× · Reset
+            </button>
+          )}
+
+          {/* Dot indicators */}
+          {images.length > 1 && (
+            <div style={{ display:"flex", gap:6, justifyContent:"center",
+              position:"absolute", bottom:72, left:0, right:0 }}>
+              {images.map((_, i) => (
+                <div key={i} onClick={e => { e.stopPropagation(); setPreviewIdx(i); }}
+                  style={{
+                    width: i===previewIdx ? 20 : 7,
+                    height:7, borderRadius:4, cursor:"pointer",
+                    background: i===previewIdx ? "#fff" : "rgba(255,255,255,0.38)",
+                    transition:"all 0.22s cubic-bezier(.4,0,.2,1)",
+                  }}/>
+              ))}
+            </div>
+          )}
+
+          {/* Counter + filename */}
+          <div style={{ position:"absolute", bottom:100, left:0, right:0,
+            textAlign:"center", color:"rgba(255,255,255,0.75)", fontSize:12, fontWeight:600 }}>
+            {images[previewIdx]?.fileName || ""}
+            {images.length > 1 && <span style={{ marginLeft:8, opacity:0.6 }}>{previewIdx+1} / {images.length}</span>}
+          </div>
+
+          {/* Download */}
+          <button className="img-dl" onClick={e => { e.stopPropagation(); window.open(images[previewIdx].fileUrl, "_blank"); }}>
+            📥 Download
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+
+
+// ── Bulk Move — move multiple selected resources to another topic ─────────────
+function BulkMoveTopicList({ uid, currentTopicId, selectedIds, resources, onDone, onClose }) {
+  const [topics,  setTopics]  = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [doing,   setDoing]   = useState(false);
+  const [search,  setSearch]  = useState("");
+
+  useEffect(() => {
+    getDocs(query(collection(db,"users",uid,"topics"), orderBy("updatedAt","desc"))).then(snap => {
+      setTopics(snap.docs.map(d=>({id:d.id,...d.data()})).filter(t=>t.id!==currentTopicId&&!t.isArchived));
+      setLoading(false);
+    });
+  }, []);
+
+  const doMove = async (dest) => {
+    setDoing(true);
+    const toMove = resources.filter(r => selectedIds.includes(r.id));
+    await Promise.all(toMove.map(async r => {
+      const { id: _id, createdAt: _ca, ...data } = r;
+      await addDoc(collection(db,"users",uid,"topics",dest.id,"resources"), { ...data, createdAt: serverTimestamp() });
+      await deleteDoc(doc(db,"users",uid,"topics",currentTopicId,"resources",r.id));
+    }));
+    await updateDoc(doc(db,"users",uid,"topics",dest.id), {
+      resourceCount: increment(toMove.length), updatedAt: serverTimestamp(),
+    });
+    await updateDoc(doc(db,"users",uid,"topics",currentTopicId), {
+      resourceCount: increment(-toMove.length), updatedAt: serverTimestamp(),
+    });
+    onDone(`✅ Moved ${toMove.length} item${toMove.length>1?"s":""} to ${dest.name}`);
+  };
+
+  const filtered = topics.filter(t=>t.name.toLowerCase().includes(search.toLowerCase()));
+
+  return (
+    <>
+      <div className="search-box" style={{marginBottom:12}}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input className="search-input" placeholder="Filter topics..." value={search} onChange={e=>setSearch(e.target.value)} autoFocus style={{fontSize:14}}/>
+      </div>
+      <div style={{overflowY:"auto",maxHeight:"52dvh",margin:"0 -18px",padding:"0 18px"}}>
+        {loading && <div style={{textAlign:"center",padding:20,color:"var(--text3)",fontSize:13}}>Loading…</div>}
+        {!loading && filtered.length===0 && <div style={{textAlign:"center",padding:20,color:"var(--text3)",fontSize:13}}>No other topics</div>}
+        {filtered.map(t=>(
+          <div key={t.id} className="move-topic-item"
+            onClick={()=>!doing&&doMove(t)}
+            style={{opacity:doing?0.5:1,cursor:doing?"not-allowed":"pointer"}}>
+            <div style={{width:44,height:44,borderRadius:14,background:t.bg||"#E1F5EE",display:"flex",alignItems:"center",justifyContent:"center",fontSize:22,flexShrink:0}}>
+              {t.emoji||"📚"}
+            </div>
+            <div style={{flex:1,minWidth:0}}>
+              <p style={{fontSize:14,fontWeight:600,color:"var(--text)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.name}</p>
+              <p style={{fontSize:12,color:"var(--text3)"}}>{t.resourceCount||0} resources</p>
+            </div>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="var(--text4)" strokeWidth="2.5" strokeLinecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+        ))}
+      </div>
+      <button className="btn-cancel" style={{width:"100%",marginTop:14}} onClick={onClose}>Cancel</button>
+    </>
+  );
+}
+
+// ── Move / Copy Resource to another topic ────────────────────────────────────
+function MoveOrCopyModal({ mode, res, uid, currentTopicId, onClose }) {
+  const [topics, setTopics] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [doing, setDoing] = useState(false);
+  const [search, setSearch] = useState("");
+
+  useEffect(() => {
+    getDocs(query(collection(db,"users",uid,"topics"), orderBy("updatedAt","desc"))).then(snap => {
+      setTopics(snap.docs.map(d=>({id:d.id,...d.data()})).filter(t=>t.id!==currentTopicId&&!t.isArchived&&!t.parentId));
+      setLoading(false);
+    });
+  }, []);
+
+  const filtered = topics.filter(t => t.name.toLowerCase().includes(search.toLowerCase()));
+
+  const doAction = async (destTopic) => {
+    setDoing(true);
+    try {
+      // Build the resource data to copy
+      const { id: _id, createdAt: _ca, ...resData } = res;
+      await addDoc(collection(db,"users",uid,"topics",destTopic.id,"resources"), {
+        ...resData,
+        createdAt: serverTimestamp(),
+      });
+      await updateDoc(doc(db,"users",uid,"topics",destTopic.id), {
+        resourceCount: increment(1), updatedAt: serverTimestamp(),
+        lastPreview: resData.type==="text" ? resData.content?.slice(0,50) :
+                     resData.type==="link" ? "🔗 "+resData.linkTitle?.slice(0,40) :
+                     "📎 "+resData.fileName,
+      });
+      if (mode === "move") {
+        await deleteDoc(doc(db,"users",uid,"topics",currentTopicId,"resources",res.id));
+        await updateDoc(doc(db,"users",uid,"topics",currentTopicId), {
+          resourceCount: increment(-1), updatedAt: serverTimestamp(),
+        });
+        showToast("✅ Moved to " + destTopic.name);
+      } else {
+        showToast("✅ Copied to " + destTopic.name);
+      }
+      onClose();
+    } catch(e) {
+      showToast("❌ Failed: " + e.message);
+      setDoing(false);
+    }
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-sheet" onClick={e=>e.stopPropagation()} style={{maxHeight:"82dvh"}}>
+        <div className="modal-handle"/>
+        <div className="modal-title">{mode==="move" ? "Move to topic" : "Copy to topic"}</div>
+        <div className="search-box" style={{marginBottom:12}}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input className="search-input" placeholder="Filter topics..." value={search} onChange={e=>setSearch(e.target.value)} autoFocus style={{fontSize:14}}/>
+        </div>
+        <div style={{overflowY:"auto",maxHeight:"50dvh",margin:"0 -18px",padding:"0 18px"}}>
+          {loading && <div style={{textAlign:"center",padding:20,color:"var(--text3)",fontSize:13}}>Loading topics…</div>}
+          {!loading && filtered.length===0 && <div style={{textAlign:"center",padding:20,color:"var(--text3)",fontSize:13}}>No other topics found</div>}
+          {filtered.map(t => (
+            <div key={t.id}
+              onClick={()=>!doing&&doAction(t)}
+              style={{
+                display:"flex", alignItems:"center", gap:13,
+                padding:"11px 10px", cursor:doing?"not-allowed":"pointer",
+                borderRadius:"var(--r-sm)", transition:"background 0.12s",
+                opacity: doing ? 0.6 : 1,
+              }}
+              onMouseEnter={e=>e.currentTarget.style.background="var(--bg3)"}
+              onMouseLeave={e=>e.currentTarget.style.background="transparent"}
+            >
+              <div style={{width:44,height:44,borderRadius:14,background:t.bg||"#E1F5EE",display:"flex",alignItems:"center",justifyContent:"center",fontSize:22,flexShrink:0}}>
+                {t.emoji||"📚"}
+              </div>
+              <div style={{flex:1,minWidth:0}}>
+                <p style={{fontSize:14,fontWeight:600,color:"var(--text)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{t.name}</p>
+                <p style={{fontSize:12,color:"var(--text3)"}}>{t.resourceCount||0} resources</p>
+              </div>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="var(--text4)" strokeWidth="2.5" strokeLinecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </div>
+          ))}
+        </div>
+        <button className="btn-cancel" style={{width:"100%",marginTop:14}} onClick={onClose}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+// ── Resource bubble ───────────────────────────────────────────────────────────
+function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, selectionMode }) {
+  const [showMenu, setShowMenu]   = useState(false);
+  const [pcMenu, setPcMenu]       = useState(null);
+  const [imgPreview, setImgPreview] = useState(false);
+  const [imgScale, setImgScale]       = useState(1);
+  const [editModal, setEditModal] = useState(false);
+  const [editText, setEditText]   = useState("");
+  const [tagModal, setTagModal]   = useState(false);
+  const [ocrLoading, setOcrLoad] = useState(false);
+  const [moveModal, setMoveModal] = useState(false);   // Fix #9: Move resource
+  const [copyModal, setCopyModal] = useState(false);   // Fix #10: Copy resource
+  const [swipeX, setSwipeX]      = useState(0);
+  const [swiping, setSwiping]    = useState(false);
+  const pressTimer = useRef(null);
+  const didLong    = useRef(false);
+  const touchStartX = useRef(null);
+  const touchStartY = useRef(null);
+
+  const runOCR = async () => {
+    setShowMenu(false);
+    setOcrLoad(true);
+    showToast("🔍 Extracting text...");
+    try {
+      const { createWorker } = await import("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js");
+      const worker = await createWorker("eng");
+      const { data: { text } } = await worker.recognize(res.fileUrl);
+      await worker.terminate();
+      const extracted = text.trim();
+      if (extracted) {
+        await navigator.clipboard.writeText(extracted);
+        await updateDoc(doc(db,"users",uid,"topics",topicId,"resources",res.id), {
+          ocrText: extracted.slice(0, 2000),
+        });
+        showToast("✅ Text copied & indexed! " + extracted.slice(0,30) + (extracted.length>30?"...":""));
+      } else {
+        showToast("⚠️ No text found in image");
+      }
+    } catch(e) {
+      console.error("OCR failed:", e);
+      showToast("❌ OCR failed");
+    }
+    setOcrLoad(false);
+  };
+
+  const endPress = () => { clearTimeout(pressTimer.current); pressTimer.current = null; };
+
+  // Fix #4 #6: Long press opens custom context menu, not Google Search
+  const startPress = e => {
+    // Prevent browser's default long press behavior (text selection, callout)
+    if (["IMG","A","BUTTON","VIDEO","AUDIO","INPUT","TEXTAREA"].includes(e.target.tagName)) return;
+    touchStartX.current = e.touches?.[0]?.clientX ?? null;
+    touchStartY.current = e.touches?.[0]?.clientY ?? null;
+    didLong.current = false;
+    pressTimer.current = setTimeout(() => {
+      didLong.current = true;
+      haptic("medium");
+      selectionMode ? onSelect(res.id) : setShowMenu(true);
+    }, 500);
+  };
+
+  const onTouchMoveSwipe = e => {
+    if (touchStartX.current === null) return;
+    const dx = e.touches[0].clientX - touchStartX.current;
+    const dy = e.touches[0].clientY - touchStartY.current;
+    if (Math.abs(dy) > Math.abs(dx)) { endPress(); return; }
+    clearTimeout(pressTimer.current);
+    if (dx < -10) { setSwiping(true); setSwipeX(Math.max(dx, -80)); }
+    else if (dx > 0 && swiping) { setSwipeX(0); setSwiping(false); }
+  };
+
+  const endSwipe = () => {
+    clearTimeout(pressTimer.current);
+    pressTimer.current = null;
+    if (swipeX < -60) { onDelete([res.id]); }
+    else { setSwipeX(0); setSwiping(false); }
+    touchStartX.current = null;
+    touchStartY.current = null;
+  };
+
+  const handleClick = () => { if (didLong.current) return; if (selectionMode) onSelect(res.id); };
+
+  const upd = data => updateDoc(doc(db,"users",uid,"topics",topicId,"resources",res.id), data);
+
+  const shareResource = async () => {
+    const d = res.type==="text" ? { text:res.content, title:"Note from Chatself" }
+            : res.type==="link" ? { url:res.content, title:res.linkTitle||"Link" }
+            : res.fileUrl       ? { url:res.fileUrl, title:res.fileName||"File" }
+            : null;
+    if (!d) return;
+    if (navigator.share && (d.text||d.url)) { try { await navigator.share(d); } catch {} }
+    else { navigator.clipboard.writeText(d.url||d.text||""); showToast("📋 Copied!"); }
+    setShowMenu(false);
+  };
+
+  // Auto-retry for stuck links — fires once when linkPreviewDone is still false
+  // Runs at ResourceBubble top level so it follows Rules of Hooks
+  // isStuckLink: true when preview hasn't been fetched yet
+  // Catches both old saves (title===URL) and new saves (title===domain)
+  const isStuckLink = res.type === "link" && res.linkPreviewDone === false;
+
+  useEffect(() => {
+    if (!isStuckLink) return;
+    let cancelled = false;
+    const linkDomain = (() => { try { return new URL(res.content).hostname.replace("www.",""); } catch { return ""; } })();
+    const retry = async () => {
+      try {
+        const p = await getLinkPreview(res.content);
+        if (cancelled) return;
+        let title = (p && !p.failed && p.title) ? p.title : linkDomain || res.content;
+        // Upgrade YouTube title
+        if (p?._ytVideoId) {
+          const ytTitle = await getYouTubeTitle(p._ytVideoId).catch(() => null);
+          if (ytTitle) title = ytTitle;
+        }
+        await updateDoc(doc(db, "users", uid, "topics", topicId, "resources", res.id), {
+          linkTitle:       title,
+          linkDescription: p?.description || "",
+          linkImage:       p?.image || "",
+          linkDomain:      p?.domain || linkDomain,
+          linkPreviewDone: true,
+        });
+      } catch {
+        try {
+          await updateDoc(doc(db, "users", uid, "topics", topicId, "resources", res.id), {
+            linkPreviewDone: true,
+            linkTitle: (() => { try { return new URL(res.content).hostname.replace("www.",""); } catch { return res.content; } })(),
+          });
+        } catch {}
+      }
+    };
+    retry();
+    return () => { cancelled = true; };
+  }, [res.id, isStuckLink]);
+
+  const body = () => {
+    if (res.type==="text") {
+      const isCode = res.content?.startsWith("```") || res.content?.startsWith("    ");
+      if (isCode) {
+        const lang = res.content.startsWith("```") ? res.content.split("\n")[0].replace("```","").trim() : "";
+        const codeContent = res.content.startsWith("```")
+          ? res.content.split("\n").slice(1).join("\n").replace(/```$/, "").trimEnd()
+          : res.content;
+        return (
+          <div>
+            {lang && <div style={{fontSize:10,fontWeight:700,color:"var(--accent)",marginBottom:4,letterSpacing:0.5,textTransform:"uppercase"}}>{lang}</div>}
+            <pre style={{
+              fontFamily:"'Fira Code','Cascadia Code','Consolas',monospace",
+              fontSize:12, lineHeight:1.6,
+              background:"var(--bg3)", color:"var(--text)",
+              padding:"10px 12px", borderRadius:10,
+              overflowX:"auto", whiteSpace:"pre",
+              margin:0, border:"1px solid var(--border)"
+            }}>{codeContent}</pre>
+          </div>
+        );
+      }
+      return <div className="bubble-text"><p>{res.content}</p></div>;
+    }
+
+    if (res.type==="image") {
+      return (
+        <div className="bubble-img">
+          <div style={{position:"relative",display:"inline-block",maxWidth:"100%"}}>
+            <img
+              src={res.fileUrl} alt="" loading="lazy"
+              onClick={() => { if (!selectionMode) setImgPreview(true); }}
+              onLoad={e=>{ e.target.style.filter="none"; e.target.style.transform="scale(1)"; }}
+              onError={e=>{ e.target.style.filter="none"; e.target.style.transform="scale(1)"; }}
+              style={{
+                cursor: selectionMode ? "pointer" : "zoom-in",
+                display: "block",
+                filter: "blur(6px)",
+                transform: "scale(1.02)",
+                transition: "filter 0.4s ease, transform 0.4s ease",
+              }}
+            />
+          </div>
+          {res.caption && <p className="bubble-caption">{res.caption}</p>}
+        </div>
+      );
+    }
+
+    if (res.type==="video") return (
+      <div style={{maxWidth:280}}>
+        <video
+          src={res.fileUrl} controls preload="metadata"
+          style={{width:"100%",borderRadius:12,display:"block",background:"#000",maxHeight:220}}
+          onClick={e=>e.stopPropagation()}
+        />
+        {res.caption && <p className="bubble-caption">{res.caption}</p>}
+        <p style={{fontSize:11,color:"var(--text4)",marginTop:4,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{res.fileName}</p>
+      </div>
+    );
+
+    // Fix #2: Custom audio player with controls, duration, progress
+    if (res.type==="audio") return <AudioPlayerBubble res={res} />;
+
+    if (res.type==="pdf"||res.type==="file") return (
+      <div>
+        <div className="bubble-file" onClick={() => { if (!selectionMode) window.open(res.fileUrl,"_blank","noopener,noreferrer"); }}>
+          <div className={`file-icon-wrap${res.type==="pdf"?" pdf":""}`}>{res.type==="pdf"?"📕":"📄"}</div>
+          <div className="file-info">
+            <p>{res.fileName}</p>
+            <span>{res.fileSize?(res.fileSize/1024/1024).toFixed(1)+" MB":""} · tap to open</span>
+          </div>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" strokeWidth="2" strokeLinecap="round" style={{flexShrink:0}}>
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+        </div>
+        {res.caption && <p className="bubble-caption" style={{padding:"6px 6px 2px"}}>{res.caption}</p>}
+      </div>
+    );
+
+    if (res.type==="link") {
+      const domain = res.linkDomain || (()=>{ try { return new URL(res.content).hostname.replace("www.",""); } catch { return ""; } })();
+      // hasPreview: real title exists (not just domain or raw URL)
+      const domainShort = domain; // e.g. "youtube.com"
+      const hasRealTitle = res.linkTitle &&
+        res.linkTitle !== res.content &&
+        res.linkTitle !== domainShort &&
+        res.linkTitle.length > domainShort.length + 2;
+
+      // What to show as title:
+      //   1. Real title if fetched
+      //   2. Domain while still loading (never blank)
+      //   3. Truncated URL as last resort
+      const displayTitle = hasRealTitle
+        ? res.linkTitle
+        : (domainShort || res.content.slice(0,60));
+
+      const stillLoading = isStuckLink;
+
+      return (
+        <div className="bubble-link" onClick={() => { if (!selectionMode) window.open(res.content,"_blank"); }}>
+          {res.linkImage && (
+            <img src={res.linkImage} alt="" className="link-img"
+              onError={e => { e.target.style.display="none"; }}
+            />
+          )}
+          <div className="link-chip">🔗 {domainShort || "link"}</div>
+          <div className="link-title">{displayTitle}</div>
+          {res.linkDescription && <div className="link-desc">{res.linkDescription.slice(0,120)}</div>}
+          {stillLoading && (
+            <div style={{display:"flex",alignItems:"center",gap:5,marginTop:6}}>
+              <div style={{
+                width:11,height:11,borderRadius:"50%",
+                border:"1.5px solid var(--border2)",
+                borderTopColor:"var(--green)",
+                animation:"spin 0.7s linear infinite",
+                flexShrink:0,
+              }}/>
+              <span style={{fontSize:10,color:"var(--text4)",fontWeight:500}}>Fetching preview…</span>
+            </div>
+          )}
+        </div>
+      );
+    }
+    return null;
+  };
+
+  return (
+    <>
+      <div style={{position:"relative",alignSelf:"flex-end",maxWidth:"84%"}}>
+        {/* Swipe-to-delete red reveal */}
+        {swiping && (
+          <div style={{
+            position:"absolute", right:0, top:0, bottom:0,
+            width:Math.abs(swipeX), background:"var(--red)",
+            borderRadius:18, display:"flex", alignItems:"center", justifyContent:"center",
+            overflow:"hidden",
+          }}>
+            {Math.abs(swipeX) > 40 && <span style={{fontSize:18,color:"#fff"}}>🗑️</span>}
+          </div>
+        )}
+      <div
+        className={`bubble${res.isStarred?" bubble-starred":""}${res.isPinned?" bubble-pinned":""}${isSelected?" bubble-selected":""}`}
+        style={{
+          ...(isSelected?{outline:"2px solid var(--green)",outlineOffset:2,background:"var(--green-bg)"}:{}),
+          transform: swiping ? `translateX(${swipeX}px)` : "translateX(0)",
+          transition: swiping ? "none" : "transform 0.25s cubic-bezier(.4,0,.2,1)",
+          maxWidth:"100%",
+        }}
         onClick={handleClick}
-        onContextMenu={e => { e.preventDefault(); if (!selectionMode) setShowMenu(true); else onSelect(res.id); }}
-        onTouchStart={startPress} onTouchEnd={endPress} onTouchMove={endPress}
+        onContextMenu={e=>{
+          e.preventDefault();
+          e.stopPropagation(); // Fix #4: Stop browser from doing anything else
+          if (selectionMode) { onSelect(res.id); return; }
+          const isPC = window.innerWidth >= 768;
+          if (isPC) setPcMenu({ x: e.clientX, y: e.clientY });
+          else setShowMenu(true);
+        }}
+        onTouchStart={startPress}
+        onTouchMove={onTouchMoveSwipe}
+        onTouchEnd={endSwipe}
+        // Fix #4: Prevent callout and selection on touch
+        style={{
+          ...(isSelected?{outline:"2px solid var(--green)",outlineOffset:2,background:"var(--green-bg)"}:{}),
+          transform: swiping ? `translateX(${swipeX}px)` : "translateX(0)",
+          transition: swiping ? "none" : "transform 0.25s cubic-bezier(.4,0,.2,1)",
+          maxWidth:"100%",
+          WebkitTouchCallout: "none",
+          WebkitUserSelect: "none",
+          userSelect: "none",
+        }}
       >
         {isSelected && (
-          <div style={{ position: "absolute", top: 6, right: 6, width: 20, height: 20, borderRadius: "50%", background: "var(--green)", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontSize: 11, fontWeight: 700, zIndex: 1 }}>✓</div>
+          <div style={{position:"absolute",top:6,right:6,width:20,height:20,borderRadius:"50%",background:"var(--green)",display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontSize:11,fontWeight:700,zIndex:1}}>✓</div>
         )}
-        {(res.isStarred || res.isPinned) && (
+        {(res.isStarred||res.isPinned) && (
           <div className="bubble-badge-row">
             {res.isPinned && <span className="bubble-badge">📌 Pinned</span>}
             {res.isStarred && <span className="bubble-badge">⭐ Starred</span>}
           </div>
         )}
-        {contentEl()}
-        {res.tags?.length > 0 && (
+        {body()}
+        {res.tags?.length>0 && (
           <div className="tag-row">
-            {res.tags.map(tag => (
-              <span key={tag} className="tag-chip" onClick={e => { e.stopPropagation(); update({ tags: res.tags.filter(t => t !== tag) }); }}>{tag} ✕</span>
+            {res.tags.map(tag=>(
+              <span key={tag} className="tag-chip" onClick={e=>{e.stopPropagation();upd({tags:res.tags.filter(t=>t!==tag)})}}>{tag} ✕</span>
             ))}
           </div>
         )}
         <span className="bubble-time">{timeStr(res.createdAt)}</span>
       </div>
+      </div>
 
+      {/* Fix #6: Custom long-press context menu — no browser interference */}
       {showMenu && (
-        <div className="modal-overlay" onClick={() => setShowMenu(false)}>
-          <div className="modal-sheet" onClick={e => e.stopPropagation()}>
-            <div className="modal-handle" />
-            <p style={{ fontSize: 13, color: "var(--text3)", textAlign: "center", marginBottom: 12, padding: "0 4px" }}>
-              {res.type === "text" || res.type === "link"
-                ? (res.content?.slice(0, 50) + (res.content?.length > 50 ? "..." : ""))
-                : res.fileName || "Resource"}
+        <div className="modal-overlay" onClick={()=>setShowMenu(false)}>
+          <div className="modal-sheet" onClick={e=>e.stopPropagation()}>
+            <div className="modal-handle"/>
+            <p style={{fontSize:13,color:"var(--text3)",textAlign:"center",marginBottom:12,padding:"0 4px"}}>
+              {(res.type==="text"||res.type==="link")
+                ? res.content?.slice(0,50)+(res.content?.length>50?"...":"")
+                : res.fileName||"Resource"}
             </p>
             <div className="menu-list">
-              {/* Select multiple */}
-              <div className="menu-item" onClick={() => { onSelect(res.id); setShowMenu(false); }}>
+              <div className="menu-item" onClick={()=>{onSelect(res.id);setShowMenu(false);}}>
                 <div className="menu-item-icon">☑️</div> Select
               </div>
-              {(res.type === "text" || res.type === "link") && (
-                <div className="menu-item" onClick={() => { setEditText(res.content); setEditModal(true); setShowMenu(false); }}>
+              {(res.type==="text"||res.type==="link") && (
+                <div className="menu-item" onClick={()=>{setEditText(res.content);setEditModal(true);setShowMenu(false);}}>
                   <div className="menu-item-icon">✏️</div> Edit
                 </div>
               )}
-              <div className="menu-item" onClick={() => {
-                const tag = prompt("Tag name (e.g. Exam, Important):");
-                if (tag?.trim()) {
-                  const t = tag.trim().startsWith("#") ? tag.trim() : "#" + tag.trim();
-                  update({ tags: [...(res.tags || []).filter(x => x !== t), t] });
-                  showToast("🏷️ Tag added");
-                }
-                setShowMenu(false);
-              }}>
+              <div className="menu-item" onClick={()=>{setShowMenu(false);setMoveModal(true);}}>
+                <div className="menu-item-icon">📂</div> Move to topic
+              </div>
+              <div className="menu-item" onClick={()=>{setShowMenu(false);setCopyModal(true);}}>
+                <div className="menu-item-icon">📋</div> Copy to topic
+              </div>
+              <div className="menu-item" onClick={()=>{setShowMenu(false);setTagModal(true);}}>
                 <div className="menu-item-icon">🏷️</div> Add tag
               </div>
-              <div className="menu-item" onClick={() => { update({ isStarred: !res.isStarred }); setShowMenu(false); showToast(res.isStarred ? "Star removed" : "⭐ Starred!"); }}>
-                <div className="menu-item-icon">{res.isStarred ? "💔" : "⭐"}</div> {res.isStarred ? "Remove star" : "Star this"}
+              <div className="menu-item" onClick={()=>{upd({isStarred:!res.isStarred});setShowMenu(false);showToast(res.isStarred?"Star removed":"⭐ Starred!");}}>
+                <div className="menu-item-icon">{res.isStarred?"💔":"⭐"}</div> {res.isStarred?"Remove star":"Star this"}
               </div>
-              <div className="menu-item" onClick={() => { update({ isPinned: !res.isPinned }); setShowMenu(false); showToast(res.isPinned ? "Unpinned" : "📌 Pinned!"); }}>
-                <div className="menu-item-icon">📌</div> {res.isPinned ? "Unpin" : "Pin to top"}
+              <div className="menu-item" onClick={()=>{upd({isPinned:!res.isPinned});setShowMenu(false);showToast(res.isPinned?"Unpinned":"📌 Pinned!");}}>
+                <div className="menu-item-icon">📌</div> {res.isPinned?"Unpin":"Pin to top"}
               </div>
-              {(res.type === "text" || res.type === "link") && (
-                <div className="menu-item" onClick={() => { navigator.clipboard.writeText(res.content); setShowMenu(false); showToast("✅ Copied!"); }}>
+              {(res.type==="text"||res.type==="link") && (
+                <div className="menu-item" onClick={()=>{navigator.clipboard.writeText(res.content);setShowMenu(false);showToast("✅ Copied!");}}>
                   <div className="menu-item-icon">📋</div> Copy text
                 </div>
               )}
-              {res.type === "image" && (
-                <div className="menu-item" onClick={async () => {
-                  setShowMenu(false);
-                  const ok = await copyImageToClipboard(res.fileUrl);
-                  showToast(ok ? "✅ Image copied!" : "🔗 URL copied");
-                }}>
+              {res.type==="image" && (
+                <div className="menu-item" onClick={async()=>{setShowMenu(false);const ok=await copyImageToClipboard(res.fileUrl);showToast(ok?"✅ Image copied!":"🔗 URL copied");}}>
                   <div className="menu-item-icon">📋</div> Copy image
+                </div>
+              )}
+              {res.type==="image" && (
+                <div className="menu-item" onClick={runOCR} style={{opacity:ocrLoading?0.5:1}}>
+                  <div className="menu-item-icon">🔍</div> {ocrLoading?"Extracting...":"Extract text (OCR)"}
                 </div>
               )}
               <div className="menu-item" onClick={shareResource}>
                 <div className="menu-item-icon">📤</div> Share
               </div>
               {res.fileUrl && (
-                <div className="menu-item" onClick={() => { downloadFile(res.fileUrl, res.fileName || "file"); showToast("⬇️ Opening..."); setShowMenu(false); }}>
+                <div className="menu-item" onClick={()=>{downloadFile(res.fileUrl,res.fileName||"file");showToast("⬇️ Opening...");setShowMenu(false);}}>
                   <div className="menu-item-icon">📥</div> Download
                 </div>
               )}
-              {res.type === "link" && (
-                <div className="menu-item" onClick={() => { window.open(res.content, "_blank"); setShowMenu(false); }}>
+              {res.type==="link" && (
+                <div className="menu-item" onClick={()=>{window.open(res.content,"_blank");setShowMenu(false);}}>
                   <div className="menu-item-icon">🌐</div> Open link
                 </div>
               )}
-              <div className="menu-item menu-danger" onClick={() => { onDelete([res.id]); setShowMenu(false); }}>
+              <div className="menu-item menu-danger" onClick={()=>{onDelete([res.id]);setShowMenu(false);}}>
                 <div className="menu-item-icon">🗑️</div> Delete
               </div>
             </div>
@@ -363,27 +1325,81 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
       )}
 
       {imgPreview && (
-        <div className="img-preview-overlay" onClick={() => setImgPreview(false)}>
-          <img src={res.fileUrl} alt="" onClick={e => e.stopPropagation()} style={{ touchAction: "pinch-zoom" }} />
-          <button className="img-preview-close" onClick={() => setImgPreview(false)}>✕</button>
-          <button className="img-preview-download" onClick={e => { e.stopPropagation(); downloadFile(res.fileUrl, res.fileName || "image.jpg"); showToast("⬇️ Downloading..."); }}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" />
+        <div className="img-overlay"
+          onClick={()=>{ setImgPreview(false); setImgScale(1); }}
+          onWheel={e=>{
+            e.preventDefault();
+            setImgScale(prev => Math.min(Math.max(prev - e.deltaY * 0.002, 0.5), 5));
+          }}
+        >
+          <img src={res.fileUrl} alt="" onClick={e=>e.stopPropagation()} style={{touchAction:"pinch-zoom", transform:`scale(${imgScale})`, transition:"transform 0.15s", maxWidth:"100%", maxHeight:"88%", objectFit:"contain", borderRadius:6}}/>
+          <button className="img-close" onClick={()=>{ setImgPreview(false); setImgScale(1); }}>✕</button>
+          <div style={{position:"absolute",top:16,left:16,display:"flex",gap:8}}>
+            <button onClick={e=>{e.stopPropagation();setImgScale(s=>Math.min(s+0.3,5));}} style={{width:34,height:34,borderRadius:"50%",background:"rgba(255,255,255,0.15)",border:"none",color:"#fff",fontSize:18,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>+</button>
+            <button onClick={e=>{e.stopPropagation();setImgScale(1);}} style={{width:34,height:34,borderRadius:"50%",background:"rgba(255,255,255,0.15)",border:"none",color:"#fff",fontSize:12,fontWeight:700,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>1:1</button>
+            <button onClick={e=>{e.stopPropagation();setImgScale(s=>Math.max(s-0.3,0.5));}} style={{width:34,height:34,borderRadius:"50%",background:"rgba(255,255,255,0.15)",border:"none",color:"#fff",fontSize:20,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>−</button>
+          </div>
+          <button className="img-dl" onClick={e=>{e.stopPropagation();downloadFile(res.fileUrl,res.fileName||"image.jpg");showToast("⬇️ Downloading...");}}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
             Download
           </button>
         </div>
       )}
 
+      {pcMenu && (
+        <PcContextMenu
+          x={pcMenu.x} y={pcMenu.y} res={res}
+          onClose={() => setPcMenu(null)}
+          onSelect={() => onSelect(res.id)}
+          onEdit={() => { setEditText(res.content); setEditModal(true); }}
+          onStar={() => { upd({isStarred:!res.isStarred}); showToast(res.isStarred?"Star removed":"⭐ Starred!"); }}
+          onPin={() => { upd({isPinned:!res.isPinned}); showToast(res.isPinned?"Unpinned":"📌 Pinned!"); }}
+          onMove={() => { setMoveModal(true); }}
+          onCopy={() => { setCopyModal(true); }}
+          onCopyText={() => { navigator.clipboard.writeText(res.content); showToast("✅ Copied!"); }}
+          onTag={() => { setTagModal(true); }}
+          onCopyImg={async() => { const ok=await copyImageToClipboard(res.fileUrl); showToast(ok?"✅ Image copied!":"🔗 URL copied"); }}
+          onShare={() => {
+            const d = res.type==="text"?{text:res.content}:res.type==="link"?{url:res.content}:{url:res.fileUrl};
+            if (navigator.share&&(d.text||d.url)) navigator.share(d).catch(()=>{});
+            else { navigator.clipboard.writeText(d.url||d.text||""); showToast("📋 Copied!"); }
+          }}
+          onDownload={() => { downloadFile(res.fileUrl, res.fileName||"file"); showToast("⬇️ Opening..."); }}
+          onDelete={() => onDelete([res.id])}
+          onOpenLink={() => window.open(res.content, "_blank")}
+        />
+      )}
+
+      {tagModal && (
+        <TagModal
+          existingTags={res.tags||[]}
+          onAdd={tag => { upd({tags:[...(res.tags||[]).filter(x=>x!==tag),tag]}); showToast("🏷️ Tag added"); }}
+          onClose={()=>setTagModal(false)}
+        />
+      )}
+
+      {moveModal && (
+        <MoveOrCopyModal mode="move" res={res} uid={uid} currentTopicId={topicId}
+          onClose={()=>setMoveModal(false)}/>
+      )}
+      {copyModal && (
+        <MoveOrCopyModal mode="copy" res={res} uid={uid} currentTopicId={topicId}
+          onClose={()=>setCopyModal(false)}/>
+      )}
+
       {editModal && (
-        <div className="modal-overlay" onClick={() => setEditModal(false)}>
-          <div className="modal-sheet" onClick={e => e.stopPropagation()}>
-            <div className="modal-handle" />
+        <div className="modal-overlay" onClick={()=>setEditModal(false)}>
+          <div className="modal-sheet" onClick={e=>e.stopPropagation()}>
+            <div className="modal-handle"/>
             <div className="modal-title">Edit</div>
-            <textarea className="modal-input" value={editText} onChange={e => setEditText(e.target.value)} autoFocus rows={4} />
+            <textarea className="modal-input" value={editText} onChange={e=>setEditText(e.target.value)} autoFocus rows={4}
+              onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();upd({content:editText.trim()});setEditModal(false);showToast("✅ Saved");}}}
+            />
             <div className="modal-actions">
-              <button className="btn-cancel" onClick={() => setEditModal(false)}>Cancel</button>
-              <button className="btn-create" disabled={!editText.trim()} onClick={() => { update({ content: editText.trim() }); setEditModal(false); showToast("✅ Saved"); }}>Save</button>
+              <button className="btn-cancel" onClick={()=>setEditModal(false)}>Cancel</button>
+              <button className="btn-create" disabled={!editText.trim()} onClick={()=>{upd({content:editText.trim()});setEditModal(false);showToast("✅ Saved");}}>Save</button>
             </div>
           </div>
         </div>
@@ -392,441 +1408,687 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
   );
 }
 
-// ─── Main Topic page ──────────────────────────────────────────────────────────
+// ── Main Topic ────────────────────────────────────────────────────────────────
 export default function Topic() {
   const { topicId, topicName, topicEmoji, topicBg } = useParams();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const uid = auth.currentUser?.uid;
+  const navigate   = useNavigate();
+  const location   = useLocation();
+  const uid        = auth.currentUser?.uid;
 
-  const [resources, setResources] = useState([]);
-  const [text, setText] = useState("");
-  const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [uploadLabel, setUploadLabel] = useState("");
-  const [activeTag, setActiveTag] = useState(null);
-  const [pinnedModal, setPinnedModal] = useState(false);
+  const [resources,    setResources]  = useState([]);
+  const [resourcesLoading, setResLoad] = useState(true);
+  const [text,         setText]       = useState("");
+  const [uploading,    setUploading]  = useState(false);
+  const [uploadProgress, setProgress] = useState(0);
+  const [uploadLabel,  setLabel]      = useState("");
+  const [activeTag,    setActiveTag]  = useState(null);
+  const [pinnedModal,  setPinnedModal]= useState(false);
+  const [pendingFiles, setPending]    = useState([]);
+  const [uploadQuality,setQuality]    = useState("hd");
+  const [selectedIds,  setSelected]   = useState(new Set());
+  const [bulkDelModal, setBulkDel]   = useState(false);
+  const [bulkMoveModal,setBulkMove]  = useState(false);
+  const [bulkTagModal, setBulkTag]   = useState(false);
+  const [inputPreview, setInputPreview] = useState(null);
+  const [inputPreviewLoading, setInputPreviewLoading] = useState(false);
+  const previewDebounceRef = useRef(null);
+  const lastPreviewUrl = useRef(null);
 
-  // multi-file preview queue
-  const [pendingFiles, setPendingFiles] = useState([]);
-  const [uploadQuality, setUploadQuality] = useState("hd");
+  const bottomRef  = useRef(null);
+  const fileRef    = useRef(null);
 
-  // multi-select
-  const [selectedIds, setSelectedIds] = useState(new Set());
-
-  const bottomRef = useRef(null);
-  const fileInputRef = useRef(null);
-  const isFirstLoad = useRef(true);
+  const { containerRef: feedRef, pullProps, PullIndicator } = usePullToRefresh(() => {
+    return new Promise(r => setTimeout(r, 600));
+  });
   const textareaRef = useRef(null);
+  const isFirst    = useRef(true);
+  const selMode    = selectedIds.size > 0;
 
-  const selectionMode = selectedIds.size > 0;
-
-  // ── Scroll helper ────────────────────────────────────────────────────────────
-  const scrollToResource = (id) => {
-    let attempts = 0;
-    const tryScroll = () => {
-      const el = document.getElementById(`res-${id}`);
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
-        el.style.transition = "background 0.5s";
-        el.style.background = "var(--green-bg)";
-        setTimeout(() => { el.style.background = ""; }, 1800);
-      } else if (attempts++ < 12) {
-        setTimeout(tryScroll, 200);
+  const scrollToBottom = useCallback((behavior = "instant") => {
+    let tries = 0;
+    const attempt = () => {
+      if (bottomRef.current) {
+        bottomRef.current.scrollIntoView({ behavior, block: "end" });
+        if (behavior === "instant") setTimeout(() => bottomRef.current?.scrollIntoView({ behavior:"instant", block:"end" }), 120);
+      } else if (tries++ < 30) {
+        requestAnimationFrame(attempt);
       }
     };
-    setTimeout(tryScroll, 80);
-  };
-
-  // ── Firebase listener ────────────────────────────────────────────────────────
-  useEffect(() => {
-    if (!uid || !topicId) return;
-    isFirstLoad.current = true;
-    const q = query(collection(db, "users", uid, "topics", topicId, "resources"), orderBy("createdAt", "asc"));
-    return onSnapshot(q, snap => {
-      setResources(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      if (isFirstLoad.current) {
-        isFirstLoad.current = false;
-        const scrollTo = new URLSearchParams(location.search).get("scroll");
-        if (scrollTo) scrollToResource(scrollTo);
-        else setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "instant" }), 50);
-      } else {
-        const hasNew = snap.docChanges().some(c => c.type === "added");
-        if (hasNew) setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
-      }
-    });
-  }, [topicId, uid]);
-
-  useEffect(() => {
-    const scrollTo = new URLSearchParams(location.search).get("scroll");
-    if (!scrollTo) return;
-    scrollToResource(scrollTo);
-  }, [location.search]);
-
-  useEffect(() => {
-    const handler = (e) => scrollToResource(e.detail.id);
-    window.addEventListener("chatself:scrollTo", handler);
-    return () => window.removeEventListener("chatself:scrollTo", handler);
+    requestAnimationFrame(attempt);
   }, []);
 
-  // FIX: Back button clears selection first, then navigates
-  useEffect(() => {
-    const handler = (e) => {
-      if (selectionMode) {
-        e.preventDefault();
-        setSelectedIds(new Set());
-      }
+  const scrollToResource = useCallback(id => {
+    let tries = 0;
+    const go = () => {
+      const el = document.getElementById(`res-${id}`);
+      if (el) {
+        el.scrollIntoView({ behavior:"smooth", block:"center" });
+        el.style.transition = "background 0.4s";
+        el.style.background = "var(--green-bg)";
+        setTimeout(() => { el.style.background = ""; }, 1800);
+      } else if (tries++ < 12) setTimeout(go, 200);
     };
-    window.addEventListener("popstate", handler);
-    return () => window.removeEventListener("popstate", handler);
-  }, [selectionMode]);
+    setTimeout(go, 80);
+  }, []);
 
-  // ── Meta update ──────────────────────────────────────────────────────────────
-  const updateMetaSafe = async (preview) => {
+  // Fix #10: Real-time Firebase listener
+  useEffect(() => {
+    if (!uid||!topicId) return;
+    isFirst.current = true;
+    const q = query(collection(db,"users",uid,"topics",topicId,"resources"), orderBy("createdAt","asc"));
+    return onSnapshot(q, snap => {
+      const docs = snap.docs.map(d => ({ id:d.id, ...d.data() }));
+      setResources(docs);
+      setResLoad(false);
+
+      setTimeout(() => {
+        if (isFirst.current) {
+          isFirst.current = false;
+          const scrollTo = new URLSearchParams(location.search).get("scroll");
+          if (scrollTo) scrollToResource(scrollTo);
+          else scrollToBottom("instant");
+        } else {
+          if (snap.docChanges().some(c => c.type === "added")) scrollToBottom("smooth");
+        }
+      }, 50);
+    });
+  }, [topicId, uid, scrollToBottom, scrollToResource]);
+
+  useEffect(() => {
+    const id = new URLSearchParams(location.search).get("scroll");
+    if (id) scrollToResource(id);
+  }, [location.search, scrollToResource]);
+
+  useEffect(() => {
+  const trimmed = text.trim();
+  const isUrl = trimmed.startsWith("http://") || trimmed.startsWith("https://");
+  if (!isUrl) { setInputPreview(null); setInputPreviewLoading(false); return; }
+  if (trimmed === lastPreviewUrl.current) return;
+  clearTimeout(previewDebounceRef.current);
+  setInputPreviewLoading(true);
+  previewDebounceRef.current = setTimeout(async () => {
+    lastPreviewUrl.current = trimmed;
     try {
-      await updateDoc(doc(db, "users", uid, "topics", topicId), {
-        lastPreview: preview, updatedAt: serverTimestamp(), resourceCount: increment(1)
+      const p = await getLinkPreview(trimmed);
+      const domain = (() => { try { return new URL(trimmed).hostname.replace("www.",""); } catch { return ""; } })();
+      let title = (p && !p.failed && p.title) ? p.title : domain;
+      if (p?._ytVideoId) { const yt = await getYouTubeTitle(p._ytVideoId).catch(()=>null); if (yt) title = yt; }
+      setInputPreview({ ...p, title, domain: p?.domain || domain });
+    } catch {}
+    setInputPreviewLoading(false);
+  }, 700);
+  return () => clearTimeout(previewDebounceRef.current);
+}, [text]);
+  useEffect(() => {
+    const h = e => scrollToResource(e.detail.id);
+    window.addEventListener("chatself:scrollTo", h);
+    return () => window.removeEventListener("chatself:scrollTo", h);
+  }, [scrollToResource]);
+
+  useEffect(() => {
+    const h = e => { if (selMode) { e.preventDefault(); setSelected(new Set()); } };
+    window.addEventListener("popstate", h);
+    return () => window.removeEventListener("popstate", h);
+  }, [selMode]);
+
+  const updateMeta = async preview => {
+    try {
+      await updateDoc(doc(db,"users",uid,"topics",topicId), {
+        lastPreview:preview, updatedAt:serverTimestamp(), resourceCount:increment(1)
       });
-    } catch (e) { console.error(e); }
+    } catch {}
   };
 
-  // ── Send text ────────────────────────────────────────────────────────────────
+  // ── Send text/link ──────────────────────────────────────────────────────────
   const sendText = async () => {
     const trimmed = text.trim();
     if (!trimmed) return;
-    setText("");
-    // FIX: reset height + cursor position synchronously before React re-render
-    // This prevents the browser "select-all" that happens on PC after clearing a controlled textarea
+    flushSync(() => setText(""));
+    setInputPreview(null);
+    lastPreviewUrl.current = null;
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
-      // setSelectionRange(0,0) on the DOM node directly — avoids the select-all
       textareaRef.current.setSelectionRange(0, 0);
     }
-
-    const isLink = trimmed.startsWith("http://") || trimmed.startsWith("https://");
+    const isLink = trimmed.startsWith("http://")||trimmed.startsWith("https://");
     if (isLink) {
-      const docRef = await addDoc(collection(db, "users", uid, "topics", topicId, "resources"), {
-        type: "link", content: trimmed, linkTitle: trimmed, linkDescription: "", linkImage: "",
-        linkDomain: (() => { try { return new URL(trimmed).hostname.replace("www.", ""); } catch { return ""; } })(),
-        isStarred: false, isPinned: false, tags: [], createdAt: serverTimestamp(),
+      const ref = await addDoc(collection(db,"users",uid,"topics",topicId,"resources"), {
+        type:"link", content:trimmed,
+        linkTitle:(()=>{try{return new URL(trimmed).hostname.replace("www.","");}catch{return trimmed;}})() || trimmed,
+        linkDescription:"", linkImage:"",
+        linkDomain:(()=>{try{return new URL(trimmed).hostname.replace("www.","")}catch{return ""}})(),
+        linkPreviewDone:false,
+        isStarred:false, isPinned:false, tags:[], createdAt:serverTimestamp(),
       });
-      await updateMetaSafe("🔗 " + trimmed.slice(0, 40));
-      getLinkPreview(trimmed).then(p => {
-        if (p) updateDoc(doc(db, "users", uid, "topics", topicId, "resources", docRef.id), {
-          linkTitle: p.title || trimmed, linkDescription: p.description || "", linkImage: p.image || "", linkDomain: p.domain || "",
+      await updateMeta("🔗 "+trimmed.slice(0,40));
+      // Fix #1: Reliable preview that always marks done
+      // Fire and forget — getLinkPreview always resolves (never rejects)
+      getLinkPreview(trimmed).then(async p => {
+        const domainFallback = (()=>{ try { return new URL(trimmed).hostname.replace("www.",""); } catch { return trimmed; } })();
+        let title = (p && !p.failed && p.title) ? p.title : domainFallback;
+
+        // Upgrade YouTube title with real video name via oEmbed (no API key)
+        if (p?._ytVideoId) {
+          const ytTitle = await getYouTubeTitle(p._ytVideoId).catch(() => null);
+          if (ytTitle) title = ytTitle;
+        }
+
+        await updateDoc(doc(db,"users",uid,"topics",topicId,"resources",ref.id), {
+          linkTitle:       title,
+          linkDescription: p?.description || "",
+          linkImage:       p?.image || "",
+          linkDomain:      p?.domain || domainFallback,
+          linkPreviewDone: true,
         });
-      }).catch(() => {});
+      }).catch(() =>
+        updateDoc(doc(db,"users",uid,"topics",topicId,"resources",ref.id), {
+          linkPreviewDone: true,
+          linkTitle: (()=>{ try { return new URL(trimmed).hostname.replace("www.",""); } catch { return trimmed; } })(),
+        }).catch(() => {})
+      );
     } else {
-      await addDoc(collection(db, "users", uid, "topics", topicId, "resources"), {
-        type: "text", content: trimmed, isStarred: false, isPinned: false, tags: [], createdAt: serverTimestamp(),
+      await addDoc(collection(db,"users",uid,"topics",topicId,"resources"), {
+        type:"text", content:trimmed, isStarred:false, isPinned:false, tags:[], createdAt:serverTimestamp(),
       });
-      await updateMetaSafe(trimmed.slice(0, 50));
+      await updateMeta(trimmed.slice(0,50));
     }
   };
 
-  // ── Upload one file ──────────────────────────────────────────────────────────
-  const doUpload = useCallback(async (file, captionText = "", idx = 0, total = 1) => {
+  // Fix #2/#3: Upload — supports audio formats, uses 'raw' type for audio (Cloudinary)
+  const doUpload = useCallback(async (file, caption="", idx=0, total=1, quality=uploadQuality) => {
     if (!file) return;
     const f = await fixFile(file);
 
-    const label = total > 1 ? `Uploading ${idx + 1}/${total}...` : "Uploading...";
-    setUploading(true);
-    setUploadProgress(10);
-    setUploadLabel(label);
+    const isDuplicate = resources.some(r =>
+      r.fileName === f.name && Math.abs((r.fileSize||0) - f.size) < 1024
+    );
+    if (isDuplicate) {
+      const proceed = await new Promise(resolve => {
+        const overlay = document.createElement("div");
+        overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);backdrop-filter:blur(6px);display:flex;align-items:flex-end;justify-content:center;z-index:9999;";
+        overlay.innerHTML = `<div style="background:var(--bg);border-radius:24px 24px 0 0;padding:22px 18px 32px;width:100%;max-width:480px;border-top:1px solid var(--border);">
+          <div style="width:36px;height:4px;background:var(--border2);border-radius:2px;margin:0 auto 18px;"></div>
+          <div style="text-align:center;margin-bottom:20px;">
+            <div style="font-size:32px;margin-bottom:10px;">📄</div>
+            <p style="font-size:16px;font-weight:800;color:var(--text);margin-bottom:6px;">Duplicate File</p>
+            <p style="font-size:13px;color:var(--text3);line-height:1.5;">"${f.name}" already exists in this topic.</p>
+          </div>
+          <div style="display:flex;gap:10px;">
+            <button id="cs-dup-cancel" style="flex:1;padding:13px;border:1.5px solid var(--border);border-radius:12px;font-size:14px;font-weight:600;color:var(--text2);background:transparent;cursor:pointer;">Cancel</button>
+            <button id="cs-dup-ok" style="flex:1;padding:13px;border:none;border-radius:12px;font-size:14px;font-weight:700;color:#fff;background:var(--green);cursor:pointer;">Upload Anyway</button>
+          </div>
+        </div>`;
+        document.body.appendChild(overlay);
+        overlay.querySelector("#cs-dup-ok").onclick = () => { document.body.removeChild(overlay); resolve(true); };
+        overlay.querySelector("#cs-dup-cancel").onclick = () => { document.body.removeChild(overlay); resolve(false); };
+      });
+      if (!proceed) return;
+    }
 
+    setUploading(true);
+    setProgress(10);
+    setLabel(total>1?`Uploading ${idx+1}/${total}...`:"Uploading...");
     try {
       const isImage = f.type.startsWith("image/");
-      const isPdf = f.type === "application/pdf";
-
-      const finalFile = (isImage && uploadQuality === "compressed")
-        ? await compressImage(f, 1280, 0.72)
-        : f;
-
-      const url = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${isImage ? "image" : "raw"}/upload`;
+      const isPdf   = f.type === "application/pdf";
+      const isVideo = f.type.startsWith("video/");
+      // Fix #2: Detect audio properly
+      const isAudio = f.type.startsWith("audio/");
+      // Fix #2: Cloudinary uses 'raw' for audio (not 'video') for most audio formats
+      const cloudinaryType = isImage ? "image" : isVideo ? "video" : "raw";
+      const finalFile = isImage&&quality==="compressed" ? await compressImage(f) : f;
+      const url = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${cloudinaryType}/upload`;
       const fd = new FormData();
       fd.append("file", finalFile);
       fd.append("upload_preset", UPLOAD_PRESET);
-      if (isImage && uploadQuality === "hd") fd.append("quality", "auto:best");
-
-      setUploadProgress(30);
-      const res = await fetch(url, { method: "POST", body: fd });
-      setUploadProgress(80);
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error?.message || `HTTP ${res.status}`);
-      }
+      if (isImage&&quality==="hd") fd.append("quality","auto:best");
+      setProgress(30);
+      const res = await fetch(url, {method:"POST", body:fd});
+      setProgress(80);
+      if (!res.ok) throw new Error((await res.json().catch(()=>({}))).error?.message||`HTTP ${res.status}`);
       const data = await res.json();
-      setUploadProgress(100);
-
-      await addDoc(collection(db, "users", uid, "topics", topicId, "resources"), {
-        type: isImage ? "image" : isPdf ? "pdf" : "file",
-        fileUrl: data.secure_url,
-        fileName: f.name,
-        fileSize: f.size,
-        caption: captionText || "",
-        isStarred: false, isPinned: false, tags: [], createdAt: serverTimestamp(),
+      setProgress(100);
+      // Fix #2/#3: Save audio with correct type
+      await addDoc(collection(db,"users",uid,"topics",topicId,"resources"), {
+        type:isImage?"image":isPdf?"pdf":isVideo?"video":isAudio?"audio":"file",
+        fileUrl:data.secure_url, fileName:f.name, fileSize:f.size,
+        caption:caption||"",
+        isStarred:false, isPinned:false, tags:[], createdAt:serverTimestamp(),
       });
-      await updateMetaSafe(isImage ? "📷 Image" : "📄 " + f.name);
-      if (total === 1) showToast("✅ Uploaded!");
-    } catch (e) {
-      console.error("Upload error:", e);
-      showToast("❌ " + (e.message || "Upload failed"));
+      await updateMeta(isImage?"📷 Image":isVideo?"🎬 "+f.name:isAudio?"🎵 "+f.name:"📄 "+f.name);
+      if ("caches" in window) {
+        caches.open("cloudinary-cache").then(c => c.add(data.secure_url).catch(()=>{})).catch(()=>{});
+      }
+      if (total===1) showToast("✅ Uploaded!");
+    } catch(e) {
+      showToast("❌ "+(e.message||"Upload failed"));
     }
-
-    setUploadProgress(0);
-    if (idx === total - 1) {
+    setProgress(0);
+    if (idx===total-1) {
       setUploading(false);
-      setUploadLabel("");
-      if (total > 1) showToast(`✅ ${total} files uploaded!`);
+      setLabel("");
+      if (total>1) showToast(`✅ ${total} files uploaded!`);
     }
   }, [uid, topicId, uploadQuality]);
 
-  // ── Handle file(s) from input ────────────────────────────────────────────────
-  const handleFiles = async (rawFiles) => {
-    if (!rawFiles || rawFiles.length === 0) return;
-    const files = await Promise.all(rawFiles.map(fixFile));
-    setPendingFiles(files);
-  };
+  // Fix #7: Batch upload keeps files visually grouped (same timestamp, gallery style)
+  const doUploadBatch = useCallback(async (files, caption="", quality=uploadQuality) => {
+    if (!files || files.length === 0) return;
+    if (files.length === 1) { await doUpload(files[0], caption, 0, 1, quality); return; }
 
-  const handleFileInputChange = (e) => {
-    const files = Array.from(e.target.files || []);
-    e.target.value = ""; // reset so same file can be re-picked
-    handleFiles(files);
-  };
+    setUploading(true);
+    setProgress(10);
+    setLabel(`Uploading ${files.length} files...`);
 
-  // ── Delete resource(s) ───────────────────────────────────────────────────────
-  const deleteResources = async (ids) => {
-    for (const id of ids) {
-      await deleteDoc(doc(db, "users", uid, "topics", topicId, "resources", id));
-      await updateDoc(doc(db, "users", uid, "topics", topicId), { resourceCount: increment(-1), updatedAt: serverTimestamp() });
+    try {
+      const uploaded = await Promise.all(files.map(async (rawFile) => {
+        const f = await fixFile(rawFile);
+        const isImage = f.type.startsWith("image/");
+        const isPdf   = f.type === "application/pdf";
+        const isVideo = f.type.startsWith("video/");
+        const isAudio = f.type.startsWith("audio/");
+        const cloudinaryType = isImage ? "image" : isVideo ? "video" : "raw";
+        const finalFile = isImage && quality==="compressed" ? await compressImage(f) : f;
+        const fd = new FormData();
+        fd.append("file", finalFile);
+        fd.append("upload_preset", UPLOAD_PRESET);
+        if (isImage && quality==="hd") fd.append("quality","auto:best");
+        const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${cloudinaryType}/upload`, { method:"POST", body:fd });
+        if (!res.ok) throw new Error((await res.json().catch(()=>({}))).error?.message || `HTTP ${res.status}`);
+        const data = await res.json();
+        return {
+          type: isImage?"image":isPdf?"pdf":isVideo?"video":isAudio?"audio":"file",
+          fileUrl: data.secure_url, fileName: f.name, fileSize: f.size, isImage,
+        };
+      }));
+
+      setProgress(70);
+
+      // Fix #7: Write with same groupId and same timestamp for gallery grouping
+      const groupId = `group_${Date.now()}`;
+      await Promise.all(uploaded.map((u, i) =>
+        addDoc(collection(db,"users",uid,"topics",topicId,"resources"), {
+          type: u.type, fileUrl: u.fileUrl, fileName: u.fileName, fileSize: u.fileSize,
+          caption: i === uploaded.length-1 ? caption : "",
+          groupId,          // Fix #7: group identifier
+          groupCount: uploaded.length,
+          isStarred:false, isPinned:false, tags:[], createdAt:serverTimestamp(),
+        })
+      ));
+
+      setProgress(100);
+      await updateDoc(doc(db,"users",uid,"topics",topicId), {
+        lastPreview: `📎 ${uploaded.length} files`,
+        updatedAt: serverTimestamp(),
+        resourceCount: increment(uploaded.length),
+      });
+
+      if ("caches" in window) {
+        caches.open("cloudinary-cache").then(c => {
+          uploaded.forEach(u => c.add(u.fileUrl).catch(()=>{}));
+        }).catch(()=>{});
+      }
+
+      showToast(`✅ ${uploaded.length} files uploaded!`);
+    } catch(e) {
+      showToast("❌ "+(e.message||"Upload failed"));
     }
-    showToast(`🗑️ Deleted ${ids.length > 1 ? ids.length + " items" : ""}`);
-    setSelectedIds(new Set());
+    setProgress(0);
+    setUploading(false);
+    setLabel("");
+  }, [uid, topicId, uploadQuality, doUpload]);
+
+  const handleFiles = async rawFiles => {
+    if (!rawFiles||rawFiles.length===0) return;
+    const fixed = await Promise.all(Array.from(rawFiles).map(fixFile));
+    setPending(fixed);
   };
 
-  // ── Multi-select helpers ─────────────────────────────────────────────────────
-  const toggleSelect = (id) => {
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
-      return next;
-    });
-  };
-
-  const copySelected = () => {
-    const texts = resources
-      .filter(r => selectedIds.has(r.id))
-      .map(r => r.type === "text" || r.type === "link" ? r.content : r.fileUrl || r.fileName || "")
-      .filter(Boolean)
-      .join("\n");
-    navigator.clipboard.writeText(texts);
-    showToast("📋 Copied!");
-    setSelectedIds(new Set());
-  };
-
-  const shareSelected = async () => {
-    const items = resources.filter(r => selectedIds.has(r.id));
-    const text = items.map(r => r.type === "text" || r.type === "link" ? r.content : r.fileUrl || r.fileName || "").filter(Boolean).join("\n");
-    if (navigator.share && text) {
-      try { await navigator.share({ text }); } catch {}
-    } else {
-      navigator.clipboard.writeText(text);
-      showToast("📋 Copied to clipboard");
-    }
-    setSelectedIds(new Set());
-  };
-
-  const handlePaste = (e) => {
-    const items = e.clipboardData?.items || [];
+  const handlePaste = e => {
+    const items = e.clipboardData?.items||[];
     for (const item of items) {
       if (item.type.startsWith("image/")) { e.preventDefault(); handleFiles([item.getAsFile()]); return; }
     }
   };
 
-  const allTags = [...new Set(resources.flatMap(r => r.tags || []))];
-  const filtered = activeTag ? resources.filter(r => r.tags?.includes(activeTag)) : resources;
-  const sorted = [...filtered.filter(r => r.isPinned), ...filtered.filter(r => !r.isPinned)];
-  const pinnedResources = resources.filter(r => r.isPinned);
+  const [pendingDeleteIds, setPendingDelete] = useState(new Set());
 
-  const name = decodeURIComponent(topicName || "Topic");
-  const emoji = decodeURIComponent(topicEmoji || "📚");
-  const bg = decodeURIComponent(topicBg || "#E1F5EE");
+  const deleteResources = async ids => {
+    const isSingle = ids.length === 1;
+    if (isSingle) {
+      const deleted = resources.find(r => r.id === ids[0]);
+      const undoTimer = { cancelled: false };
+      setPendingDelete(prev => new Set([...prev, ids[0]]));
+      setSelected(new Set());
+      showToast(
+        `🗑️ Deleted${deleted?.fileName ? " " + deleted.fileName.slice(0, 20) : ""}`,
+        4000,
+        { label: "Undo", onClick: () => { undoTimer.cancelled = true; } }
+      );
+      await new Promise(r => setTimeout(r, 4200));
+      if (undoTimer.cancelled) {
+        setPendingDelete(prev => { const n = new Set(prev); n.delete(ids[0]); return n; });
+        showToast("↩️ Restored!");
+        return;
+      }
+      setPendingDelete(prev => { const n = new Set(prev); n.delete(ids[0]); return n; });
+    }
 
-  const goInfo = () => navigate(`/topic-info/${topicId}/${encodeURIComponent(name)}/${encodeURIComponent(emoji)}/${encodeURIComponent(bg)}`);
+    for (const id of ids) {
+      await deleteDoc(doc(db,"users",uid,"topics",topicId,"resources",id));
+      await updateDoc(doc(db,"users",uid,"topics",topicId), {resourceCount:increment(-1), updatedAt:serverTimestamp()});
+    }
+    if (!isSingle) showToast(`🗑️ Deleted ${ids.length} items`);
+    setSelected(new Set());
+  };
 
-  // FIX: back button — if selection mode active, clear selection; else go home
+  const toggleSel = id => setSelected(prev => {
+    const next = new Set(prev);
+    next.has(id) ? next.delete(id) : next.add(id);
+    return next;
+  });
+
+  const copySelected = () => {
+    const txt = resources.filter(r=>selectedIds.has(r.id))
+      .map(r=>r.type==="text"||r.type==="link"?r.content:r.fileUrl||r.fileName||"")
+      .filter(Boolean).join("\n");
+    navigator.clipboard.writeText(txt);
+    showToast("📋 Copied!"); setSelected(new Set());
+  };
+
+  const shareSelected = async () => {
+    const txt = resources.filter(r=>selectedIds.has(r.id))
+      .map(r=>r.type==="text"||r.type==="link"?r.content:r.fileUrl||r.fileName||"")
+      .filter(Boolean).join("\n");
+    if (navigator.share&&txt) { try{await navigator.share({text:txt})}catch{} }
+    else { navigator.clipboard.writeText(txt); showToast("📋 Copied!"); }
+    setSelected(new Set());
+  };
+
+  const bulkAddTag = async (tag) => {
+    const ids = [...selectedIds];
+    await Promise.all(ids.map(id => {
+      const res = resources.find(r=>r.id===id);
+      if (!res) return;
+      const tags = [...new Set([...(res.tags||[]), tag])];
+      return updateDoc(doc(db,"users",uid,"topics",topicId,"resources",id), { tags });
+    }));
+    showToast(`🏷️ Tag added to ${ids.length} item${ids.length>1?"s":""}`);
+    setSelected(new Set());
+    setBulkTag(false);
+  };
+
   const handleBack = () => {
-    if (selectionMode) { setSelectedIds(new Set()); return; }
+    if (selMode) { setSelected(new Set()); return; }
     navigate("/", { replace: true });
   };
 
+  const allTags = [...new Set(resources.flatMap(r=>r.tags||[]))];
+  const filtered = activeTag ? resources.filter(r=>r.tags?.includes(activeTag)) : resources;
+  const visible  = filtered.filter(r => !pendingDeleteIds.has(r.id));
+  const sorted   = [...visible.filter(r=>r.isPinned), ...visible.filter(r=>!r.isPinned)];
+
+  // Fix #7: Collapse consecutive same-groupId resources into group rows
+  const renderable = (() => {
+    const rows = [];
+    let i = 0;
+    while (i < sorted.length) {
+      const r = sorted[i];
+      if (r.groupId) {
+        // Collect all consecutive items sharing this groupId
+        const grp = [r];
+        let j = i + 1;
+        while (j < sorted.length && sorted[j].groupId === r.groupId) {
+          grp.push(sorted[j]); j++;
+        }
+        rows.push({ type:"group", id:r.groupId, items:grp });
+        i = j;
+      } else {
+        rows.push({ type:"single", id:r.id, res:r });
+        i++;
+      }
+    }
+    return rows;
+  })();
+  const pinned   = resources.filter(r=>r.isPinned);
+
+  const name  = decodeURIComponent(topicName||"Topic");
+  const emoji = decodeURIComponent(topicEmoji||"📚");
+  const bg    = decodeURIComponent(topicBg||"#E1F5EE");
+  const goInfo = () => navigate(`/topic-info/${topicId}/${encodeURIComponent(name)}/${encodeURIComponent(emoji)}/${encodeURIComponent(bg)}`);
+
   return (
     <div className="topic-page"
-      onDrop={e => { e.preventDefault(); handleFiles(Array.from(e.dataTransfer.files)); }}
-      onDragOver={e => e.preventDefault()}
+      onDrop={e=>{e.preventDefault();handleFiles(e.dataTransfer.files)}}
+      onDragOver={e=>e.preventDefault()}
     >
       <div className="topic-header">
         <button className="btn-icon" onClick={handleBack}>
-          {selectionMode
-            ? <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
-            : <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="15 18 9 12 15 6" /></svg>
+          {selMode
+            ? <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            : <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="15 18 9 12 15 6"/></svg>
           }
         </button>
-        <div className="topic-avatar-sm" style={{ background: bg }} onClick={selectionMode ? undefined : goInfo} role="button">
-          {emoji}
+        <div className="topic-avatar-sm" style={{background:bg}} onClick={selMode?undefined:goInfo} role="button">{emoji}</div>
+        <div className="topic-header-info" onClick={selMode?undefined:goInfo} style={{cursor:selMode?"default":"pointer"}}>
+          {selMode ? <p>{selectedIds.size} selected</p> : <><p>{name}</p><span>{resources.length} resources</span></>}
         </div>
-        <div className="topic-header-info" onClick={selectionMode ? undefined : goInfo} style={{ cursor: selectionMode ? "default" : "pointer" }}>
-          {selectionMode
-            ? <p>{selectedIds.size} selected</p>
-            : <><p>{name}</p><span>{resources.length} resources</span></>
-          }
-        </div>
-        <button className="btn-icon" onClick={selectionMode ? undefined : goInfo}>
-          {!selectionMode && <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" /></svg>}
+        <button className="btn-icon" onClick={selMode?undefined:goInfo}>
+          {!selMode && <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>}
         </button>
       </div>
 
-      {allTags.length > 0 && (
-        <div className="tag-filter-bar">
-          <span className={`tag-filter-chip${!activeTag ? " active" : ""}`} onClick={() => setActiveTag(null)}>All</span>
-          {allTags.map(tag => (
-            <span key={tag} className={`tag-filter-chip${activeTag === tag ? " active" : ""}`} onClick={() => setActiveTag(activeTag === tag ? null : tag)}>{tag}</span>
+      {allTags.length>0 && (
+        <div className="tag-bar">
+          <span className={`tag-pill${!activeTag?" active":""}`} onClick={()=>setActiveTag(null)}>All</span>
+          {allTags.map(tag=>(
+            <span key={tag} className={`tag-pill${activeTag===tag?" active":""}`} onClick={()=>setActiveTag(activeTag===tag?null:tag)}>{tag}</span>
           ))}
         </div>
       )}
 
-      {pinnedResources.length > 0 && (
-        <div className="pinned-bar" onClick={() => setPinnedModal(true)}>
-          <span className="pinned-bar-icon">📌</span>
-          <div className="pinned-bar-text">
-            <p>{pinnedResources.length} pinned message{pinnedResources.length > 1 ? "s" : ""}</p>
-            <span>{pinnedResources[0]?.content || pinnedResources[0]?.fileName || "Pinned resource"}</span>
+      {pinned.length>0 && (
+        <div className="pinned-bar" onClick={()=>setPinnedModal(true)}>
+          <span className="pinned-icon">📌</span>
+          <div className="pinned-text">
+            <p>{pinned.length} pinned message{pinned.length>1?"s":""}</p>
+            <span>{pinned[0]?.content||pinned[0]?.fileName||"Pinned resource"}</span>
           </div>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" strokeWidth="2" strokeLinecap="round"><polyline points="9 18 15 12 9 6" /></svg>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" strokeWidth="2" strokeLinecap="round"><polyline points="9 18 15 12 9 6"/></svg>
         </div>
       )}
 
-      <div className="msg-feed" style={{ paddingBottom: selectionMode ? 80 : undefined }}>
-        {sorted.length === 0 && (
+      <div className="msg-feed" ref={feedRef} style={{paddingBottom:selMode?"80px":"16px",position:"relative"}} {...pullProps}>
+        <PullIndicator/>
+        {resourcesLoading && <ResourceSkeletonList count={4}/>}
+        {!resourcesLoading && sorted.length===0 && (
           <div className="empty-chat">
             <div className="empty-chat-icon">{emoji}</div>
-            <p>{activeTag ? `No resources with ${activeTag}` : "Save anything here"}</p>
-            <small>{!activeTag && "Notes, links, images, PDFs — just type or attach"}</small>
+            <p>{activeTag?`No resources with ${activeTag}`:"Save anything here"}</p>
+            <small>{!activeTag&&"Notes, links, images, PDFs, audio — just type or attach"}</small>
           </div>
         )}
-        {sorted.map(r => (
-          <div key={r.id} id={`res-${r.id}`} style={{ display: "flex", flexDirection: "column", position: "relative" }}>
-            <ResourceBubble
-              res={r}
-              topicId={topicId}
-              uid={uid}
-              onDelete={deleteResources}
-              isSelected={selectedIds.has(r.id)}
-              onSelect={toggleSelect}
-              selectionMode={selectionMode}
-            />
-          </div>
-        ))}
+        {!resourcesLoading && renderable.map(row => {
+          if (row.type === "group") return (
+            <div key={row.id} id={`res-${row.id}`} style={{display:"flex",flexDirection:"column",alignItems:"flex-end"}}>
+              <GroupBubble
+                items={row.items}
+                topicId={topicId} uid={uid}
+                onDelete={deleteResources}
+                selectedIds={selectedIds}
+                onSelect={toggleSel}
+                selectionMode={selMode}
+              />
+            </div>
+          );
+          const r = row.res;
+          return (
+            <div key={r.id} id={`res-${r.id}`} style={{display:"flex",flexDirection:"column",position:"relative"}}>
+              <ResourceBubble res={r} topicId={topicId} uid={uid}
+                onDelete={deleteResources} isSelected={selectedIds.has(r.id)}
+                onSelect={toggleSel} selectionMode={selMode}
+              />
+            </div>
+          );
+        })}
         {uploading && (
           <div className="upload-bubble">
-            <p style={{ fontSize: 13, color: "var(--text)", fontWeight: 500 }}>{uploadLabel || "Uploading..."} {uploadProgress}%</p>
-            <div className="upload-bar-bg"><div className="upload-bar-fill" style={{ width: `${uploadProgress}%` }} /></div>
+            <p style={{fontSize:13,color:"var(--text)",fontWeight:500}}>{uploadLabel||"Uploading..."} {uploadProgress}%</p>
+            <div className="upload-track"><div className="upload-fill" style={{width:`${uploadProgress}%`}}/></div>
           </div>
         )}
-        <div ref={bottomRef} />
+        <div ref={bottomRef}/>
       </div>
 
-      {/* Input bar — hidden in selection mode */}
-      {!selectionMode && (
+        {(inputPreview || inputPreviewLoading) && !selMode && (
+  <div style={{
+    margin:"0 10px 6px", borderRadius:14,
+    background:"var(--glass)", backdropFilter:"blur(16px)",
+    border:"1px solid var(--glass-border)",
+    overflow:"hidden", boxShadow:"var(--bubble-shadow)",
+    animation:"fadeIn 0.2s ease",
+  }}>
+    {inputPreviewLoading && (
+      <div style={{display:"flex",alignItems:"center",gap:8,padding:"10px 12px"}}>
+        <div style={{width:11,height:11,borderRadius:"50%",border:"2px solid var(--border2)",borderTopColor:"var(--accent)",animation:"spin 0.7s linear infinite",flexShrink:0}}/>
+        <span style={{fontSize:12,color:"var(--text3)"}}>Fetching preview…</span>
+      </div>
+    )}
+    {inputPreview && !inputPreviewLoading && (
+      <div style={{display:"flex",gap:10,padding:"10px 12px",alignItems:"center"}}>
+        {inputPreview.image && (
+          <img src={inputPreview.image} alt=""
+            style={{width:52,height:52,borderRadius:10,objectFit:"cover",flexShrink:0}}
+            onError={e=>e.target.style.display="none"}
+          />
+        )}
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{display:"flex",alignItems:"center",gap:5,marginBottom:3}}>
+            <span style={{fontSize:10,fontWeight:700,color:"var(--accent)"}}>🔗 {inputPreview.domain}</span>
+          </div>
+          <p style={{fontSize:13,fontWeight:700,color:"var(--text)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{inputPreview.title}</p>
+          {inputPreview.description && (
+            <p style={{fontSize:11,color:"var(--text3)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",marginTop:2}}>{inputPreview.description}</p>
+          )}
+        </div>
+        <button onClick={()=>{setInputPreview(null);lastPreviewUrl.current=null;}}
+          style={{background:"none",border:"none",color:"var(--text3)",fontSize:16,cursor:"pointer",padding:4,flexShrink:0}}>✕</button>
+      </div>
+    )}
+  </div>
+)}
+      {!selMode && (
         <div className="chat-input-bar">
-          <button className="btn-icon" onClick={() => fileInputRef.current?.click()} title="Attach file">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-              <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+          <button className="btn-icon" onClick={()=>fileRef.current?.click()} title="Attach file">
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
             </svg>
           </button>
           <div className="chat-input-wrap">
-            <textarea
-              ref={textareaRef}
-              className="chat-input"
+            <textarea ref={textareaRef} className="chat-input"
               placeholder="Note, link, or paste image..."
-              value={text}
-              rows={1}
-              onChange={e => {
+              value={text} rows={1}
+              autoComplete="off" autoCorrect="off" autoCapitalize="sentences"
+              spellCheck="false" enterKeyHint="send" inputMode="text"
+              onChange={e=>{
                 setText(e.target.value);
-                e.target.style.height = "auto";
-                e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px";
+                e.target.style.height="auto";
+                e.target.style.height=Math.min(e.target.scrollHeight,120)+"px";
               }}
-              onKeyDown={e => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  sendText();
-                }
-              }}
+              onKeyDown={e=>{ if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendText();} }}
               onPaste={handlePaste}
             />
           </div>
-          <button className="send-btn" onClick={sendText} disabled={!text.trim() || uploading}>
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-              <line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" />
+          <button className="send-btn" onClick={sendText} disabled={!text.trim()||uploading}>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+              <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
             </svg>
           </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            style={{ display: "none" }}
-            accept="image/*,.pdf,.doc,.docx,.txt,.zip,video/*,*/*"
+          {/* Fix #2: Accept audio formats explicitly */}
+          <input ref={fileRef} type="file" style={{display:"none"}}
+            accept="image/*,audio/mpeg,audio/mp4,audio/wav,audio/ogg,audio/aac,audio/flac,.mp3,.m4a,.wav,.ogg,.aac,video/*,.pdf,.doc,.docx,.txt,.zip,*/*"
             multiple
-            onChange={handleFileInputChange}
+            onChange={e=>{const f=Array.from(e.target.files||[]);e.target.value="";handleFiles(f);}}
           />
         </div>
       )}
 
-      {/* Multi-select action bar */}
-      {selectionMode && (
+      {selMode && (
         <SelectionBar
           selected={selectedIds.size}
           onCopy={copySelected}
-          onDelete={() => deleteResources([...selectedIds])}
+          onDelete={()=>setBulkDel(true)}
           onShare={shareSelected}
-          onClear={() => setSelectedIds(new Set())}
+          onMove={()=>setBulkMove(true)}
+          onTag={()=>setBulkTag(true)}
+          onClear={()=>setSelected(new Set())}
         />
       )}
 
-      {/* Multi-file preview (WhatsApp style) */}
-      {pendingFiles.length > 0 && (
+      {pendingFiles.length>0 && (
         <MultiPreview
           files={pendingFiles}
           quality={uploadQuality}
-          onQualityChange={setUploadQuality}
-          onRemove={(i) => {
-            const next = pendingFiles.filter((_, idx) => idx !== i);
-            if (next.length === 0) setPendingFiles([]);
-            else setPendingFiles(next);
+          onQualityChange={setQuality}
+          onRemove={i=>setPending(prev=>prev.filter((_,j)=>j!==i))}
+          onSend={async caption=>{
+            const files=[...pendingFiles];
+            setPending([]);
+            await doUploadBatch(files, caption, uploadQuality);
           }}
-          onSend={async (caption) => {
-            const files = [...pendingFiles];
-            setPendingFiles([]);
-            for (let i = 0; i < files.length; i++) {
-              await doUpload(files[i], caption, i, files.length);
-            }
-          }}
-          onCancel={() => setPendingFiles([])}
+          onCancel={()=>setPending([])}
+        />
+      )}
+
+      {bulkDelModal && (
+        <BulkDeleteModal
+          count={selectedIds.size}
+          onConfirm={()=>{ setBulkDel(false); deleteResources([...selectedIds]); }}
+          onCancel={()=>setBulkDel(false)}
+        />
+      )}
+
+      {/* Bulk Move modal */}
+      {bulkMoveModal && (
+        <div className="modal-overlay" onClick={()=>setBulkMove(false)}>
+          <div className="modal-sheet" onClick={e=>e.stopPropagation()}>
+            <div className="modal-handle"/>
+            <div className="modal-title">Move {selectedIds.size} items to…</div>
+            <BulkMoveTopicList
+              uid={uid} currentTopicId={topicId}
+              selectedIds={[...selectedIds]}
+              resources={resources}
+              onDone={(msg)=>{ showToast(msg); setSelected(new Set()); setBulkMove(false); }}
+              onClose={()=>setBulkMove(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Tag modal */}
+      {bulkTagModal && (
+        <TagModal
+          existingTags={[]}
+          onAdd={bulkAddTag}
+          onClose={()=>setBulkTag(false)}
         />
       )}
 
       {pinnedModal && (
-        <div className="modal-overlay" onClick={() => setPinnedModal(false)}>
-          <div className="modal-sheet" onClick={e => e.stopPropagation()}>
-            <div className="modal-handle" />
-            <p style={{ fontSize: 16, fontWeight: 700, color: "var(--text)", marginBottom: 14 }}>📌 Pinned</p>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {pinnedResources.map(r => (
-                <div key={r.id} style={{ padding: "12px 14px", background: "var(--bg2)", borderRadius: "var(--radius)", cursor: "pointer", border: "1px solid var(--border)" }}
-                  onClick={() => { setPinnedModal(false); setTimeout(() => document.getElementById(`res-${r.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 100); }}>
-                  <p style={{ fontSize: 13, fontWeight: 500, color: "var(--text)" }}>
-                    {r.type === "image" ? "📷 Image" : r.type === "pdf" || r.type === "file" ? "📄 " + r.fileName : r.content?.slice(0, 60) || "Resource"}
+        <div className="modal-overlay" onClick={()=>setPinnedModal(false)}>
+          <div className="modal-sheet" onClick={e=>e.stopPropagation()}>
+            <div className="modal-handle"/>
+            <p style={{fontSize:16,fontWeight:700,color:"var(--text)",marginBottom:14}}>📌 Pinned</p>
+            <div style={{display:"flex",flexDirection:"column",gap:8}}>
+              {pinned.map(r=>(
+                <div key={r.id}
+                  style={{padding:"11px 13px",background:"var(--bg3)",borderRadius:"var(--r)",cursor:"pointer",border:"1px solid var(--border)"}}
+                  onClick={()=>{setPinnedModal(false);setTimeout(()=>document.getElementById(`res-${r.id}`)?.scrollIntoView({behavior:"smooth",block:"center"}),100)}}
+                >
+                  <p style={{fontSize:13,fontWeight:500,color:"var(--text)"}}>
+                    {r.type==="image"?"📷 Image":r.type==="video"?"🎬 "+r.fileName:r.type==="audio"?"🎵 "+r.fileName:r.type==="pdf"||r.type==="file"?"📄 "+r.fileName:r.content?.slice(0,60)||"Resource"}
                   </p>
-                  <p style={{ fontSize: 11, color: "var(--text3)", marginTop: 2 }}>{r.type} · tap to jump</p>
+                  <p style={{fontSize:11,color:"var(--text3)",marginTop:2}}>{r.type} · tap to jump</p>
                 </div>
               ))}
             </div>

@@ -7,28 +7,20 @@ export async function downloadFile(url, fileName) {
       const blob = await res.blob();
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = blobUrl;
-      a.download = fileName || "image.jpg";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(blobUrl);
+      a.href = blobUrl; a.download = fileName || "image.jpg";
+      document.body.appendChild(a); a.click();
+      document.body.removeChild(a); URL.revokeObjectURL(blobUrl);
       return;
     }
-    // PDF/file: fl_attachment force download করে, original filename রাখে
     const downloadUrl = url.includes("/raw/upload/")
       ? url.replace("/raw/upload/", "/raw/upload/fl_attachment/")
       : url;
     const a = document.createElement("a");
-    a.href = downloadUrl;
-    a.download = fileName || "file";
+    a.href = downloadUrl; a.download = fileName || "file";
     a.target = "_blank";
-    document.body.appendChild(a);
-    a.click();
+    document.body.appendChild(a); a.click();
     document.body.removeChild(a);
-  } catch {
-    window.open(url, "_blank");
-  }
+  } catch { window.open(url, "_blank"); }
 }
 
 export async function copyImageToClipboard(url) {
@@ -38,8 +30,7 @@ export async function copyImageToClipboard(url) {
     img.src = url + (url.includes("?") ? "&" : "?") + "cb=" + Date.now();
     await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
     const canvas = document.createElement("canvas");
-    canvas.width = img.naturalWidth;
-    canvas.height = img.naturalHeight;
+    canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
     canvas.getContext("2d").drawImage(img, 0, 0);
     const blob = await new Promise(r => canvas.toBlob(r, "image/png"));
     if (!blob) throw new Error("toBlob failed");
