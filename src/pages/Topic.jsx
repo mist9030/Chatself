@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import {
   collection, addDoc, onSnapshot, query, orderBy,
-  serverTimestamp, doc, updateDoc, increment, deleteDoc
+  serverTimestamp, doc, updateDoc, increment, deleteDoc, getDocs
 } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { getLinkPreview, getYouTubeTitle } from "../lib/linkPreview";
@@ -132,17 +132,18 @@ function BulkDeleteModal({ count, onConfirm, onCancel }) {
 // ── Selection bar ─────────────────────────────────────────────────────────────
 function SelectionBar({ selected, onCopy, onDelete, onShare, onMove, onTag, onClear }) {
   return (
-    <div className="selection-bar">
-      <button onClick={onClear} className="btn-icon">
+    <div className="selection-bar" style={{ overflowX:"auto", gap:4 }}>
+      <button onClick={onClear} className="btn-icon" style={{ flexShrink:0 }}>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
           <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
         </svg>
       </button>
-      <span style={{ flex:1, fontSize:13, fontWeight:700, color:"var(--text)" }}>{selected} selected</span>
-      <button className="sel-btn tag"   onClick={onTag}  ><span className="sel-btn-icon">🏷️</span>Tag</button>
-      <button className="sel-btn move"  onClick={onMove} ><span className="sel-btn-icon">📂</span>Move</button>
-      <button className="sel-btn"       onClick={onShare}><span className="sel-btn-icon">📤</span>Share</button>
-      <button className="sel-btn danger" onClick={onDelete}><span className="sel-btn-icon">🗑️</span>Delete</button>
+      <span style={{ flexShrink:0, fontSize:13, fontWeight:700, color:"var(--text)", marginRight:4 }}>{selected} selected</span>
+      <button className="sel-btn tag"    onClick={onTag}   style={{ flexShrink:0 }}><span className="sel-btn-icon">🏷️</span>Tag</button>
+      <button className="sel-btn move"   onClick={onMove}  style={{ flexShrink:0 }}><span className="sel-btn-icon">📂</span>Move</button>
+      <button className="sel-btn"        onClick={onCopy}  style={{ flexShrink:0 }}><span className="sel-btn-icon">📋</span>Copy</button>
+      <button className="sel-btn"        onClick={onShare} style={{ flexShrink:0 }}><span className="sel-btn-icon">📤</span>Share</button>
+      <button className="sel-btn danger" onClick={onDelete} style={{ flexShrink:0 }}><span className="sel-btn-icon">🗑️</span>Delete</button>
     </div>
   );
 }
@@ -395,9 +396,194 @@ function AudioPlayerBubble({ res }) {
 // ── Group Bubble — WhatsApp-style gallery for multi-file uploads ──────────────
 // Fix #7: Groups same-groupId resources into a single gallery card
 // Fix: Full swipe-to-navigate image viewer
+// ── Group context menu (whole group actions) ──────────────────────────────────
+function GroupContextMenu({ x, y, items, onClose, onSelectAll, onShare, onDownloadAll, onDelete, onMove, onFavorite, isFav }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (ref.current) {
+      const rect = ref.current.getBoundingClientRect();
+      const vw = window.innerWidth, vh = window.innerHeight;
+      if (x + rect.width > vw)  ref.current.style.left = (vw - rect.width - 8) + "px";
+      if (y + rect.height > vh) ref.current.style.top  = (vh - rect.height - 8) + "px";
+    }
+    const close = (e) => { if (!ref.current?.contains(e.target)) onClose(); };
+    document.addEventListener("mousedown", close, { once: true });
+    return () => document.removeEventListener("mousedown", close);
+  }, [onClose]);
+
+  const item = (icon, label, action, danger = false) => (
+    <div className={`pc-context-item${danger ? " danger" : ""}`}
+      onMouseDown={e => { e.preventDefault(); e.stopPropagation(); action(); onClose(); }}>
+      <span style={{ fontSize:14, width:18, textAlign:"center" }}>{icon}</span> {label}
+    </div>
+  );
+
+  return (
+    <div ref={ref} className="pc-context-menu" style={{ left:x, top:y }} onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}>
+      {item("☑️", `Select all (${items.length})`, onSelectAll)}
+      <div className="pc-context-sep"/>
+      {item(isFav ? "💔" : "⭐", isFav ? "Remove favorite" : "Favorite all", onFavorite)}
+      {item("📂", "Move to topic", onMove)}
+      {item("📤", "Share all", onShare)}
+      {item("📥", "Download all", onDownloadAll)}
+      <div className="pc-context-sep"/>
+      {item("🗑️", `Delete group (${items.length})`, onDelete, true)}
+    </div>
+  );
+}
+
+// ── Single-file context menu (inside a group) ─────────────────────────────────
+function FileContextMenu({ x, y, file, onClose, onOpen, onDownload, onShare, onCopy, onRename, onMove, onFavorite, onDelete, isFav }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (ref.current) {
+      const rect = ref.current.getBoundingClientRect();
+      const vw = window.innerWidth, vh = window.innerHeight;
+      if (x + rect.width > vw)  ref.current.style.left = (vw - rect.width - 8) + "px";
+      if (y + rect.height > vh) ref.current.style.top  = (vh - rect.height - 8) + "px";
+    }
+    const close = (e) => { if (!ref.current?.contains(e.target)) onClose(); };
+    document.addEventListener("mousedown", close, { once: true });
+    return () => document.removeEventListener("mousedown", close);
+  }, [onClose]);
+
+  const item = (icon, label, action, danger = false) => (
+    <div className={`pc-context-item${danger ? " danger" : ""}`}
+      onMouseDown={e => { e.preventDefault(); e.stopPropagation(); action(); onClose(); }}>
+      <span style={{ fontSize:14, width:18, textAlign:"center" }}>{icon}</span> {label}
+    </div>
+  );
+
+  return (
+    <div ref={ref} className="pc-context-menu" style={{ left:x, top:y }} onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}>
+      {item("🔍", "Open", onOpen)}
+      {item("📥", "Download", onDownload)}
+      {item("📤", "Share", onShare)}
+      <div className="pc-context-sep"/>
+      {item(isFav ? "💔" : "⭐", isFav ? "Remove favorite" : "Favorite", onFavorite)}
+      {item("📂", "Move to topic", onMove)}
+      {item("✏️", "Rename", onRename)}
+      {item("📋", "Copy link", onCopy)}
+      <div className="pc-context-sep"/>
+      {item("🗑️", "Delete", onDelete, true)}
+    </div>
+  );
+}
+
+// ── Group action bottom sheet (mobile long-press on group) ────────────────────
+function GroupActionSheet({ items, onClose, onSelectAll, onShare, onDownloadAll, onDelete, onMove, onFavorite, isFav }) {
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-sheet" onClick={e => e.stopPropagation()}>
+        <div className="modal-handle"/>
+        <div style={{ display:"flex", alignItems:"center", gap:12, padding:"0 4px 14px", borderBottom:"1px solid var(--border)", marginBottom:8 }}>
+          <div style={{ width:46, height:46, borderRadius:16, background:"var(--bg3)", display:"flex", alignItems:"center", justifyContent:"center", fontSize:24 }}>📎</div>
+          <div>
+            <p style={{ fontSize:16, fontWeight:700, color:"var(--text)" }}>{items.length} files</p>
+            <p style={{ fontSize:12, color:"var(--text3)" }}>Group · tap an action below</p>
+          </div>
+        </div>
+        <div className="menu-list">
+          <div className="menu-item" onClick={() => { onSelectAll(); onClose(); }}>
+            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>☑️</div> Select all files
+          </div>
+          <div className="menu-item" onClick={() => { onFavorite(); onClose(); }}>
+            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>{isFav ? "💔" : "⭐"}</div> {isFav ? "Remove favorites" : "Favorite all"}
+          </div>
+          <div className="menu-item" onClick={() => { onMove(); onClose(); }}>
+            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>📂</div> Move to topic
+          </div>
+          <div className="menu-item" onClick={() => { onShare(); onClose(); }}>
+            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>📤</div> Share all
+          </div>
+          <div className="menu-item" onClick={() => { onDownloadAll(); onClose(); }}>
+            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>📥</div> Download all
+          </div>
+          <div className="menu-item menu-danger" onClick={() => { onDelete(); onClose(); }}>
+            <div className="menu-item-icon">🗑️</div> Delete group
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Single-file action sheet (mobile long-press on one file inside group) ─────
+function FileActionSheet({ file, onClose, onOpen, onDownload, onShare, onCopy, onRename, onMove, onFavorite, onDelete, isFav }) {
+  const [renaming, setRenaming] = useState(false);
+  const [newName, setNewName] = useState(file.fileName || "");
+
+  if (renaming) return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-sheet" onClick={e => e.stopPropagation()}>
+        <div className="modal-handle"/>
+        <div className="modal-title">Rename File</div>
+        <input className="modal-input" value={newName} onChange={e => setNewName(e.target.value)}
+          onKeyDown={e => { if (e.key === "Enter") { onRename(newName); onClose(); } }} autoFocus/>
+        <div className="modal-actions">
+          <button className="btn-cancel" onClick={() => setRenaming(false)}>Back</button>
+          <button className="btn-create" disabled={!newName.trim()} onClick={() => { onRename(newName); onClose(); }}>Save</button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-sheet" onClick={e => e.stopPropagation()}>
+        <div className="modal-handle"/>
+        <div style={{ display:"flex", alignItems:"center", gap:12, padding:"0 4px 14px", borderBottom:"1px solid var(--border)", marginBottom:8 }}>
+          <div style={{ width:46, height:46, borderRadius:16,
+            background: file.type==="image" ? "var(--green-bg)" : file.type==="pdf" ? "var(--red-bg)" : file.type==="audio" ? "var(--purple-bg)" : "var(--bg3)",
+            display:"flex", alignItems:"center", justifyContent:"center", fontSize:24 }}>
+            {file.type==="image" ? "🖼️" : file.type==="pdf" ? "📕" : file.type==="audio" ? "🎵" : file.type==="video" ? "🎬" : "📄"}
+          </div>
+          <div style={{ flex:1, minWidth:0 }}>
+            <p style={{ fontSize:14, fontWeight:700, color:"var(--text)", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{file.fileName}</p>
+            <p style={{ fontSize:12, color:"var(--text3)" }}>{file.fileSize ? (file.fileSize/1024/1024).toFixed(1)+" MB" : file.type}</p>
+          </div>
+        </div>
+        <div className="menu-list">
+          <div className="menu-item" onClick={() => { onOpen(); onClose(); }}>
+            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>🔍</div> Open
+          </div>
+          <div className="menu-item" onClick={() => { onDownload(); onClose(); }}>
+            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>📥</div> Download
+          </div>
+          <div className="menu-item" onClick={() => { onShare(); onClose(); }}>
+            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>📤</div> Share
+          </div>
+          <div className="menu-item" onClick={() => { onCopy(); onClose(); }}>
+            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>
+              {file.type === "image" ? "📋" : "🔗"}
+            </div> {file.type === "image" ? "Copy image" : "Copy link"}
+          </div>
+          <div className="menu-item" onClick={() => { onFavorite(); onClose(); }}>
+            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>{isFav ? "💔" : "⭐"}</div> {isFav ? "Remove favorite" : "Favorite"}
+          </div>
+          <div className="menu-item" onClick={() => { onMove(); onClose(); }}>
+            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>📂</div> Move to topic
+          </div>
+          <div className="menu-item" onClick={() => setRenaming(true)}>
+            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>✏️</div> Rename
+          </div>
+          <div className="menu-item menu-danger" onClick={() => { onDelete(); onClose(); }}>
+            <div className="menu-item-icon">🗑️</div> Delete
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── GroupBubble — WhatsApp-style gallery for multi-file uploads ───────────────
 function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, selectionMode }) {
-  // null = closed, number = index of open image
   const [previewIdx, setPreviewIdx] = useState(null);
+  const [groupMenu, setGroupMenu]   = useState(null);   // { x, y } | "sheet"
+  const [fileMenu,  setFileMenu]    = useState(null);   // { file, x, y } | { file, sheet:true }
+  const [moveModal, setMoveModal]   = useState(null);   // file | "group"
+  const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
+
   const allSelected = items.every(r => selectedIds.has(r.id));
   const someSelected = items.some(r => selectedIds.has(r.id));
   const firstTs = items[0]?.createdAt;
@@ -409,20 +595,20 @@ function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, sel
   const caption = items.find(r => r.caption)?.caption || "";
 
   // ── Swipe + Pinch-to-zoom state ─────────────────────────────────────────
-  const swipeStartX  = useRef(null);
-  const swipeStartY  = useRef(null);
+  const swipeStartX    = useRef(null);
+  const swipeStartY    = useRef(null);
   const pinchStartDist = useRef(null);
   const pinchStartScale = useRef(1);
   const [swipeDelta, setSwipeDelta] = useState(0);
   const [swiping,    setSwiping]    = useState(false);
   const [zoom,       setZoom]       = useState(1);
-  const [zoomOrigin, setZoomOrigin] = useState({ x: 50, y: 50 }); // percent
+  const [zoomOrigin, setZoomOrigin] = useState({ x:50, y:50 });
 
   const openPreview  = (idx) => { setPreviewIdx(idx); setSwipeDelta(0); setZoom(1); };
   const closePreview = () => { setPreviewIdx(null); setSwipeDelta(0); setSwiping(false); setZoom(1); };
 
   const goPrev = (e) => {
-    if (zoom > 1) return; // don't navigate while zoomed
+    if (zoom > 1) return;
     e?.stopPropagation();
     setPreviewIdx(i => (i - 1 + images.length) % images.length);
     setSwipeDelta(0); setZoom(1);
@@ -434,86 +620,45 @@ function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, sel
     setSwipeDelta(0); setZoom(1);
   };
 
-  // ── Touch: distinguishes 1-finger swipe vs 2-finger pinch ───────────────
   const onPreviewTouchStart = (e) => {
     if (e.touches.length === 2) {
-      // Pinch start — record initial distance & current scale
       const dx = e.touches[0].clientX - e.touches[1].clientX;
       const dy = e.touches[0].clientY - e.touches[1].clientY;
       pinchStartDist.current  = Math.hypot(dx, dy);
       pinchStartScale.current = zoom;
-      // Origin = midpoint of two fingers, as percent of screen
       const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
       const my = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-      setZoomOrigin({ x: (mx / window.innerWidth) * 100, y: (my / window.innerHeight) * 100 });
-      swipeStartX.current = null; // cancel any pending swipe
+      setZoomOrigin({ x:(mx/window.innerWidth)*100, y:(my/window.innerHeight)*100 });
+      swipeStartX.current = null;
     } else {
       swipeStartX.current = e.touches[0].clientX;
       swipeStartY.current = e.touches[0].clientY;
-      setSwiping(false);
-      setSwipeDelta(0);
+      setSwiping(false); setSwipeDelta(0);
     }
   };
-
-  const onPreviewTouchMove = (e) => {
-    if (e.touches.length === 2) {
-      // ── Pinch ────────────────────────────────────────────────────────────
-      e.preventDefault();
-      if (pinchStartDist.current === null) return;
-      const dx   = e.touches[0].clientX - e.touches[1].clientX;
-      const dy   = e.touches[0].clientY - e.touches[1].clientY;
-      const dist = Math.hypot(dx, dy);
-      const raw  = pinchStartScale.current * (dist / pinchStartDist.current);
-      setZoom(Math.min(Math.max(raw, 1), 5)); // clamp 1–5×
-    } else if (e.touches.length === 1) {
-      // ── Swipe (only when not zoomed) ─────────────────────────────────────
-      if (zoom > 1 || swipeStartX.current === null) return;
-      const dx = e.touches[0].clientX - swipeStartX.current;
-      const dy = Math.abs(e.touches[0].clientY - swipeStartY.current);
-      if (dy > Math.abs(dx)) return;
-      e.preventDefault();
-      setSwiping(true);
-      setSwipeDelta(dx);
-    }
-  };
-
+  const onPreviewTouchMove = () => {}; // handled by non-passive addEventListener in useEffect
   const onPreviewTouchEnd = (e) => {
     pinchStartDist.current = null;
     if (e.touches.length === 0) {
-      // Double-tap to reset zoom
-      // (handled separately via onClick counter if needed)
       if (zoom < 1.05) {
-        // swipe navigation
-        if (Math.abs(swipeDelta) > 60) {
-          swipeDelta < 0 ? goNext() : goPrev();
-        }
+        if (Math.abs(swipeDelta) > 60) swipeDelta < 0 ? goNext() : goPrev();
       } else {
-        // When zoomed, light tap (no drag) resets zoom
         if (Math.abs(swipeDelta) < 5) setZoom(1);
       }
-      setSwipeDelta(0);
-      setSwiping(false);
-      swipeStartX.current = null;
+      setSwipeDelta(0); setSwiping(false); swipeStartX.current = null;
     }
   };
-
-  // Double-tap to zoom toggle
   const lastTap = useRef(0);
   const onPreviewDoubleTap = (e) => {
     e.stopPropagation();
     const now = Date.now();
     if (now - lastTap.current < 300) {
-      // double tap
       setZoom(prev => prev > 1 ? 1 : 2.5);
       const rect = e.currentTarget.getBoundingClientRect();
-      const x = ((e.clientX - rect.left) / rect.width) * 100;
-      const y = ((e.clientY - rect.top)  / rect.height) * 100;
-      setZoomOrigin({ x, y });
+      setZoomOrigin({ x:((e.clientX-rect.left)/rect.width)*100, y:((e.clientY-rect.top)/rect.height)*100 });
     }
     lastTap.current = now;
   };
-
-  // Keyboard arrow navigation
   useEffect(() => {
     if (previewIdx === null) return;
     const h = (e) => {
@@ -524,78 +669,147 @@ function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, sel
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [previewIdx, zoom]);
-
-  // Mouse wheel zoom (desktop)
   const onPreviewWheel = (e) => {
     e.preventDefault();
-    setZoom(prev => Math.min(Math.max(prev - e.deltaY * 0.004, 1), 5));
+    setZoom(prev => Math.min(Math.max(prev - e.deltaY*0.004, 1), 5));
   };
 
-  // ── Long press to select ─────────────────────────────────────────────────
+  // ── Long-press timer for the whole group bubble ──────────────────────────
   const pressTimer = useRef(null);
-  const startPress = () => {
+  const pressDidLong = useRef(false);
+  const startGroupPress = (e) => {
+    pressDidLong.current = false;
     pressTimer.current = setTimeout(() => {
-      if (navigator.vibrate) navigator.vibrate(50);
-      items.forEach(r => onSelect(r.id));
+      pressDidLong.current = true;
+      try { navigator.vibrate?.(50); } catch {}
+      if (selectionMode) { items.forEach(r => onSelect(r.id)); }
+      else               { setGroupMenu("sheet"); }
     }, 500);
   };
-  const endPress = () => clearTimeout(pressTimer.current);
+  const endGroupPress = () => clearTimeout(pressTimer.current);
+
+  // ── Per-file long press ──────────────────────────────────────────────────
+  const fileTimers = useRef({});
+  const startFilePress = (file) => (e) => {
+    fileTimers.current[file.id] = setTimeout(() => {
+      try { navigator.vibrate?.(50); } catch {}
+      setFileMenu({ file, sheet: true });
+    }, 500);
+  };
+  const endFilePress = (file) => () => clearTimeout(fileTimers.current[file.id]);
+
+  // ── Helpers ──────────────────────────────────────────────────────────────
+  const openFile = (file) => {
+    if (file.type === "image") {
+      const idx = images.findIndex(i => i.id === file.id);
+      if (idx >= 0) openPreview(idx);
+    } else {
+      window.open(file.fileUrl, "_blank");
+    }
+  };
+
+  const downloadFile = (file) => { window.open(file.fileUrl, "_blank"); };
+
+  const shareFile = async (file) => {
+    const d = { url: file.fileUrl, title: file.fileName || "File" };
+    if (navigator.share) { try { await navigator.share(d); } catch {} }
+    else { navigator.clipboard.writeText(file.fileUrl); showToast("🔗 Link copied!"); }
+  };
+
+  const shareGroup = async () => {
+    const urls = items.map(r => r.fileUrl).filter(Boolean).join("\n");
+    if (navigator.share) { try { await navigator.share({ text: urls }); } catch {} }
+    else { navigator.clipboard.writeText(urls); showToast("🔗 Links copied!"); }
+  };
+
+  const downloadAll = () => {
+    items.forEach((r, i) => {
+      setTimeout(() => window.open(r.fileUrl, "_blank"), i * 300);
+    });
+    showToast(`📥 Opening ${items.length} files…`);
+  };
+
+  const renameFile = async (file, newName) => {
+    if (!newName.trim() || newName === file.fileName) return;
+    try {
+      await updateDoc(doc(db,"users",uid,"topics",topicId,"resources",file.id), { fileName: newName.trim() });
+      showToast("✅ Renamed");
+    } catch { showToast("❌ Rename failed"); }
+  };
+
+  const favoriteFile = async (file) => {
+    await updateDoc(doc(db,"users",uid,"topics",topicId,"resources",file.id), { isStarred: !file.isStarred });
+    showToast(file.isStarred ? "Star removed" : "⭐ Starred!");
+  };
+
+  const favoriteGroup = async () => {
+    const allStarred = items.every(r => r.isStarred);
+    await Promise.all(items.map(r =>
+      updateDoc(doc(db,"users",uid,"topics",topicId,"resources",r.id), { isStarred: !allStarred })
+    ));
+    showToast(allStarred ? "Stars removed" : "⭐ All starred!");
+  };
+
+  const deleteFile = (file) => { onDelete([file.id]); };
+
+  const deleteGroup = () => { onDelete(items.map(r => r.id)); };
+
+  const allStarred = items.every(r => r.isStarred);
 
   // ── Image grid ───────────────────────────────────────────────────────────
   const imgStyle = (extra={}) => ({
-    width:"100%", height:"100%", objectFit:"cover",
-    display:"block", cursor:"zoom-in", borderRadius:0,
-    ...extra,
+    width:"100%", height:"100%", objectFit:"cover", display:"block", cursor:"zoom-in", borderRadius:0, ...extra,
   });
 
   const renderImageGrid = () => {
     const n = images.length;
     if (n === 0) return null;
 
+    const imgCell = (img, i, style={}) => (
+      <img key={i} src={img.fileUrl} alt="" loading="lazy"
+        style={{ ...imgStyle(), ...style }}
+        onClick={e => { e.stopPropagation(); if (!selectionMode) openPreview(i); }}
+        onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setFileMenu({ file:img, x:e.clientX, y:e.clientY }); }}
+        onTouchStart={startFilePress(img)}
+        onTouchEnd={endFilePress(img)}
+      />
+    );
+
     if (n === 1) return (
       <div style={{ maxWidth:240 }}>
-        <img src={images[0].fileUrl} alt="" loading="lazy"
-          style={{ ...imgStyle(), borderRadius:12, maxHeight:220, width:"100%", objectFit:"cover" }}
-          onClick={() => openPreview(0)}/>
+        {imgCell(images[0], 0, { borderRadius:12, maxHeight:220, width:"100%", objectFit:"cover" })}
       </div>
     );
 
     if (n === 2) return (
       <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:2, borderRadius:12, overflow:"hidden", maxWidth:260 }}>
         {images.map((img, i) => (
-          <div key={i} style={{ height:140, overflow:"hidden" }}>
-            <img src={img.fileUrl} alt="" loading="lazy" style={imgStyle()} onClick={() => openPreview(i)}/>
-          </div>
+          <div key={i} style={{ height:140, overflow:"hidden" }}>{imgCell(img, i)}</div>
         ))}
       </div>
     );
 
     if (n === 3) return (
       <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gridTemplateRows:"140px 140px", gap:2, borderRadius:12, overflow:"hidden", maxWidth:260 }}>
-        <div style={{ gridRow:"1 / 3", overflow:"hidden" }}>
-          <img src={images[0].fileUrl} alt="" loading="lazy" style={{ ...imgStyle(), height:"100%" }} onClick={() => openPreview(0)}/>
-        </div>
+        <div style={{ gridRow:"1 / 3", overflow:"hidden" }}>{imgCell(images[0], 0, { height:"100%" })}</div>
         {images.slice(1).map((img, i) => (
-          <div key={i} style={{ overflow:"hidden" }}>
-            <img src={img.fileUrl} alt="" loading="lazy" style={imgStyle()} onClick={() => openPreview(i+1)}/>
-          </div>
+          <div key={i} style={{ overflow:"hidden" }}>{imgCell(img, i+1)}</div>
         ))}
       </div>
     );
 
-    // 4+ → 2×2 grid, last cell shows +N overlay
     const shown = images.slice(0, 4);
     const extra = images.length - 4;
     return (
       <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:2, borderRadius:12, overflow:"hidden", maxWidth:260 }}>
         {shown.map((img, i) => (
           <div key={i} style={{ height:120, overflow:"hidden", position:"relative" }}>
-            <img src={img.fileUrl} alt="" loading="lazy" style={imgStyle()} onClick={() => openPreview(i)}/>
+            {imgCell(img, i)}
             {i === 3 && extra > 0 && (
               <div style={{ position:"absolute", inset:0, background:"rgba(0,0,0,0.55)",
                 display:"flex", alignItems:"center", justifyContent:"center",
-                fontSize:22, fontWeight:800, color:"#fff", cursor:"pointer" }}
-                onClick={() => openPreview(4)}>
+                fontSize:22, fontWeight:800, color:"#fff", cursor:"pointer",
+                pointerEvents:"none" }}>
                 +{extra}
               </div>
             )}
@@ -616,10 +830,16 @@ function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, sel
           WebkitTouchCallout:"none", WebkitUserSelect:"none", userSelect:"none",
           cursor:"pointer",
         }}
-        onTouchStart={startPress}
-        onTouchEnd={endPress}
-        onContextMenu={e => { e.preventDefault(); e.stopPropagation(); items.forEach(r => onSelect(r.id)); }}
-        onClick={() => { if (selectionMode) items.forEach(r => onSelect(r.id)); }}
+        onTouchStart={startGroupPress}
+        onTouchEnd={endGroupPress}
+        onContextMenu={e => {
+          e.preventDefault(); e.stopPropagation();
+          if (selectionMode) { items.forEach(r => onSelect(r.id)); return; }
+          const isPC = window.innerWidth >= 768;
+          if (isPC) setGroupMenu({ x:e.clientX, y:e.clientY });
+          else      setGroupMenu("sheet");
+        }}
+        onClick={() => { if (selectionMode && !pressDidLong.current) items.forEach(r => onSelect(r.id)); }}
       >
         {someSelected && (
           <div style={{ position:"absolute", top:6, right:6, zIndex:2,
@@ -636,10 +856,18 @@ function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, sel
         {others.length > 0 && (
           <div style={{ padding:images.length>0?"8px 6px 4px":"0", display:"flex", flexDirection:"column", gap:6 }}>
             {others.map((r, i) => (
-              <div key={i} style={{ display:"flex", alignItems:"center", gap:10, cursor:"pointer" }}
-                onClick={() => window.open(r.fileUrl, "_blank")}>
+              <div key={i}
+                style={{ display:"flex", alignItems:"center", gap:10, cursor:"pointer",
+                  padding:"6px 4px", borderRadius:10, transition:"background 0.12s" }}
+                onClick={e => { e.stopPropagation(); if (!selectionMode) openFile(r); }}
+                onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setFileMenu({ file:r, x:e.clientX, y:e.clientY }); }}
+                onTouchStart={startFilePress(r)}
+                onTouchEnd={endFilePress(r)}
+                onMouseEnter={e => e.currentTarget.style.background="var(--bg3)"}
+                onMouseLeave={e => e.currentTarget.style.background="transparent"}
+              >
                 <div style={{ width:36, height:36, borderRadius:10, flexShrink:0,
-                  background:r.type==="pdf"?"var(--red-bg)":r.type==="audio"?"var(--purple-bg)":"var(--bg3)",
+                  background:r.type==="pdf"?"var(--red-bg)":r.type==="audio"?"var(--purple-bg)":r.type==="video"?"rgba(59,130,246,0.1)":"var(--bg3)",
                   display:"flex", alignItems:"center", justifyContent:"center", fontSize:17 }}>
                   {r.type==="pdf"?"📕":r.type==="audio"?"🎵":r.type==="video"?"🎬":"📄"}
                 </div>
@@ -647,6 +875,11 @@ function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, sel
                   <p style={{ fontSize:12, fontWeight:600, color:"var(--text)", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{r.fileName}</p>
                   <p style={{ fontSize:10, color:"var(--text3)" }}>{r.fileSize?(r.fileSize/1024/1024).toFixed(1)+" MB":""}</p>
                 </div>
+                <button
+                  style={{ background:"none", border:"none", padding:"4px 6px", cursor:"pointer", color:"var(--text3)", fontSize:13, borderRadius:6, flexShrink:0 }}
+                  onClick={e => { e.stopPropagation(); setFileMenu({ file:r, x:e.clientX, y:e.clientY }); }}
+                  onTouchStart={e => e.stopPropagation()}
+                >⋯</button>
               </div>
             ))}
           </div>
@@ -661,9 +894,10 @@ function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, sel
         </div>
       </div>
 
-      {/* ── Full-screen swipeable image viewer ── */}
+      {/* ── Full-screen image viewer ── */}
       {previewIdx !== null && images.length > 0 && (
         <div
+          id="img-overlay-active"
           className="img-overlay"
           onClick={zoom > 1 ? undefined : closePreview}
           onTouchStart={onPreviewTouchStart}
@@ -672,111 +906,173 @@ function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, sel
           onWheel={onPreviewWheel}
           style={{ flexDirection:"column", justifyContent:"center" }}
         >
-          {/* Image with swipe translate */}
-          <div style={{ position:"relative", display:"flex", alignItems:"center", justifyContent:"center",
-            width:"100%", height:"100%", overflow:"hidden" }}>
+          <div style={{ position:"relative", display:"flex", alignItems:"center", justifyContent:"center", width:"100%", height:"100%", overflow:"hidden" }}>
             <img
-              src={images[previewIdx].fileUrl}
-              alt=""
+              src={images[previewIdx].fileUrl} alt=""
               onClick={onPreviewDoubleTap}
               style={{
                 maxWidth:"92%", maxHeight:"82%", objectFit:"contain", borderRadius:8,
-                transform: zoom > 1
-                  ? `scale(${zoom})`
-                  : `translateX(${swiping ? swipeDelta : 0}px)`,
-                transformOrigin: zoom > 1
-                  ? `${zoomOrigin.x}% ${zoomOrigin.y}%`
-                  : "center center",
-                transition: (swiping || zoom > 1) ? "none" : "transform 0.22s cubic-bezier(.4,0,.2,1)",
+                transform: zoom > 1 ? `scale(${zoom})` : `translateX(${swiping ? swipeDelta : 0}px)`,
+                transformOrigin: zoom > 1 ? `${zoomOrigin.x}% ${zoomOrigin.y}%` : "center center",
+                transition: (swiping||zoom>1) ? "none" : "transform 0.22s cubic-bezier(.4,0,.2,1)",
                 userSelect:"none", WebkitUserSelect:"none",
                 cursor: zoom > 1 ? "zoom-out" : "zoom-in",
               }}
             />
-
-            {/* Left arrow */}
             {images.length > 1 && (
-              <button
-                onClick={goPrev}
-                style={{
-                  position:"absolute", left:12, top:"50%", transform:"translateY(-50%)",
-                  width:38, height:38, borderRadius:"50%",
-                  background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)",
-                  color:"#fff", fontSize:18, cursor:"pointer",
-                  display:"flex", alignItems:"center", justifyContent:"center",
-                  backdropFilter:"blur(8px)", transition:"background 0.15s",
-                }}
-              >‹</button>
+              <button onClick={goPrev} style={{ position:"absolute", left:12, top:"50%", transform:"translateY(-50%)", width:38, height:38, borderRadius:"50%", background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", color:"#fff", fontSize:18, cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", backdropFilter:"blur(8px)" }}>‹</button>
             )}
-
-            {/* Right arrow */}
             {images.length > 1 && (
-              <button
-                onClick={goNext}
-                style={{
-                  position:"absolute", right:12, top:"50%", transform:"translateY(-50%)",
-                  width:38, height:38, borderRadius:"50%",
-                  background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)",
-                  color:"#fff", fontSize:18, cursor:"pointer",
-                  display:"flex", alignItems:"center", justifyContent:"center",
-                  backdropFilter:"blur(8px)", transition:"background 0.15s",
-                }}
-              >›</button>
+              <button onClick={goNext} style={{ position:"absolute", right:12, top:"50%", transform:"translateY(-50%)", width:38, height:38, borderRadius:"50%", background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", color:"#fff", fontSize:18, cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", backdropFilter:"blur(8px)" }}>›</button>
             )}
           </div>
 
-          {/* Close button */}
           <button className="img-close" onClick={closePreview}>✕</button>
 
-          {/* Zoom reset button — only shows when zoomed in */}
           {zoom > 1 && (
-            <button
-              onClick={e => { e.stopPropagation(); setZoom(1); }}
-              style={{
-                position:"absolute", top:16, left:16,
-                background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)",
-                borderRadius:20, color:"#fff", fontSize:12, fontWeight:700,
-                padding:"5px 13px", cursor:"pointer", backdropFilter:"blur(8px)",
-              }}
-            >
+            <button onClick={e => { e.stopPropagation(); setZoom(1); }}
+              style={{ position:"absolute", top:16, left:16, background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", borderRadius:20, color:"#fff", fontSize:12, fontWeight:700, padding:"5px 13px", cursor:"pointer", backdropFilter:"blur(8px)" }}>
               {zoom.toFixed(1)}× · Reset
             </button>
           )}
 
-          {/* Dot indicators */}
           {images.length > 1 && (
-            <div style={{ display:"flex", gap:6, justifyContent:"center",
-              position:"absolute", bottom:72, left:0, right:0 }}>
+            <div style={{ display:"flex", gap:6, justifyContent:"center", position:"absolute", bottom:72, left:0, right:0 }}>
               {images.map((_, i) => (
                 <div key={i} onClick={e => { e.stopPropagation(); setPreviewIdx(i); }}
-                  style={{
-                    width: i===previewIdx ? 20 : 7,
-                    height:7, borderRadius:4, cursor:"pointer",
-                    background: i===previewIdx ? "#fff" : "rgba(255,255,255,0.38)",
-                    transition:"all 0.22s cubic-bezier(.4,0,.2,1)",
-                  }}/>
+                  style={{ width:i===previewIdx?20:7, height:7, borderRadius:4, cursor:"pointer",
+                    background:i===previewIdx?"#fff":"rgba(255,255,255,0.38)",
+                    transition:"all 0.22s cubic-bezier(.4,0,.2,1)" }}/>
               ))}
             </div>
           )}
 
-          {/* Counter + filename */}
-          <div style={{ position:"absolute", bottom:100, left:0, right:0,
-            textAlign:"center", color:"rgba(255,255,255,0.75)", fontSize:12, fontWeight:600 }}>
+          {/* Per-image actions bar */}
+          <div style={{ position:"absolute", bottom:16, left:0, right:0, display:"flex", justifyContent:"center", gap:10 }}>
+            <button className="img-dl"
+              onClick={e => { e.stopPropagation(); shareFile(images[previewIdx]); }}
+              style={{ display:"flex", alignItems:"center", gap:6 }}>
+              📤 Share
+            </button>
+            <button className="img-dl"
+              onClick={e => { e.stopPropagation(); window.open(images[previewIdx].fileUrl,"_blank"); }}
+              style={{ display:"flex", alignItems:"center", gap:6 }}>
+              📥 Download
+            </button>
+          </div>
+
+          <div style={{ position:"absolute", bottom:72, left:0, right:0, textAlign:"center", color:"rgba(255,255,255,0.75)", fontSize:12, fontWeight:600 }}>
             {images[previewIdx]?.fileName || ""}
             {images.length > 1 && <span style={{ marginLeft:8, opacity:0.6 }}>{previewIdx+1} / {images.length}</span>}
           </div>
+        </div>
+      )}
 
-          {/* Download */}
-          <button className="img-dl" onClick={e => { e.stopPropagation(); window.open(images[previewIdx].fileUrl, "_blank"); }}>
-            📥 Download
-          </button>
+      {/* ── Group context menu (PC right-click) ── */}
+      {groupMenu && groupMenu !== "sheet" && (
+        <GroupContextMenu
+          x={groupMenu.x} y={groupMenu.y} items={items}
+          isFav={allStarred}
+          onClose={() => setGroupMenu(null)}
+          onSelectAll={() => items.forEach(r => onSelect(r.id))}
+          onFavorite={favoriteGroup}
+          onMove={() => setBulkMoveOpen(true)}
+          onShare={shareGroup}
+          onDownloadAll={downloadAll}
+          onDelete={deleteGroup}
+        />
+      )}
+
+      {/* ── Group action sheet (mobile long-press) ── */}
+      {groupMenu === "sheet" && (
+        <GroupActionSheet
+          items={items}
+          isFav={allStarred}
+          onClose={() => setGroupMenu(null)}
+          onSelectAll={() => items.forEach(r => onSelect(r.id))}
+          onFavorite={favoriteGroup}
+          onMove={() => { setGroupMenu(null); setBulkMoveOpen(true); }}
+          onShare={shareGroup}
+          onDownloadAll={downloadAll}
+          onDelete={deleteGroup}
+        />
+      )}
+
+      {/* ── Single-file context menu (PC right-click) ── */}
+      {fileMenu && !fileMenu.sheet && (
+        <FileContextMenu
+          x={fileMenu.x} y={fileMenu.y} file={fileMenu.file}
+          isFav={fileMenu.file.isStarred}
+          onClose={() => setFileMenu(null)}
+          onOpen={() => openFile(fileMenu.file)}
+          onDownload={() => downloadFile(fileMenu.file)}
+          onShare={() => shareFile(fileMenu.file)}
+          onCopy={async () => {
+            if (fileMenu.file.type === "image") {
+              const ok = await copyImageToClipboard(fileMenu.file.fileUrl);
+              showToast(ok ? "✅ Image copied!" : "🔗 URL copied");
+            } else {
+              navigator.clipboard.writeText(fileMenu.file.fileUrl || "");
+              showToast("🔗 Link copied!");
+            }
+          }}
+          onRename={name => renameFile(fileMenu.file, name)}
+          onMove={() => { setMoveModal(fileMenu.file); setFileMenu(null); }}
+          onFavorite={() => favoriteFile(fileMenu.file)}
+          onDelete={() => deleteFile(fileMenu.file)}
+        />
+      )}
+
+      {/* ── Single-file action sheet (mobile long-press) ── */}
+      {fileMenu?.sheet && (
+        <FileActionSheet
+          file={fileMenu.file}
+          isFav={fileMenu.file.isStarred}
+          onClose={() => setFileMenu(null)}
+          onOpen={() => openFile(fileMenu.file)}
+          onDownload={() => downloadFile(fileMenu.file)}
+          onShare={() => shareFile(fileMenu.file)}
+          onCopy={async () => {
+            if (fileMenu.file.type === "image") {
+              const ok = await copyImageToClipboard(fileMenu.file.fileUrl);
+              showToast(ok ? "✅ Image copied!" : "🔗 URL copied");
+            } else {
+              navigator.clipboard.writeText(fileMenu.file.fileUrl || "");
+              showToast("🔗 Link copied!");
+            }
+          }}
+          onRename={name => renameFile(fileMenu.file, name)}
+          onMove={() => { setMoveModal(fileMenu.file); }}
+          onFavorite={() => favoriteFile(fileMenu.file)}
+          onDelete={() => deleteFile(fileMenu.file)}
+        />
+      )}
+
+      {/* ── Move single file to topic ── */}
+      {moveModal && moveModal !== "group" && (
+        <MoveOrCopyModal mode="move" res={moveModal} uid={uid} currentTopicId={topicId}
+          onClose={() => setMoveModal(null)}/>
+      )}
+
+      {/* ── Bulk move whole group ── */}
+      {bulkMoveOpen && (
+        <div className="modal-overlay" onClick={() => setBulkMoveOpen(false)}>
+          <div className="modal-sheet" onClick={e => e.stopPropagation()}>
+            <div className="modal-handle"/>
+            <div className="modal-title">Move {items.length} files to…</div>
+            <BulkMoveTopicList
+              uid={uid} currentTopicId={topicId}
+              selectedIds={items.map(r => r.id)}
+              resources={items}
+              onDone={msg => { showToast(msg); setBulkMoveOpen(false); }}
+              onClose={() => setBulkMoveOpen(false)}
+            />
+          </div>
         </div>
       )}
     </>
   );
 }
-
-
-
 // ── Bulk Move — move multiple selected resources to another topic ─────────────
 function BulkMoveTopicList({ uid, currentTopicId, selectedIds, resources, onDone, onClose }) {
   const [topics,  setTopics]  = useState([]);
@@ -1288,14 +1584,29 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
               <div className="menu-item" onClick={()=>{upd({isPinned:!res.isPinned});setShowMenu(false);showToast(res.isPinned?"Unpinned":"📌 Pinned!");}}>
                 <div className="menu-item-icon">📌</div> {res.isPinned?"Unpin":"Pin to top"}
               </div>
-              {(res.type==="text"||res.type==="link") && (
+              {res.type==="text" && (
                 <div className="menu-item" onClick={()=>{navigator.clipboard.writeText(res.content);setShowMenu(false);showToast("✅ Copied!");}}>
                   <div className="menu-item-icon">📋</div> Copy text
                 </div>
               )}
+              {res.type==="link" && (
+                <div className="menu-item" onClick={()=>{navigator.clipboard.writeText(res.content);setShowMenu(false);showToast("🔗 Link copied!");}}>
+                  <div className="menu-item-icon">🔗</div> Copy link
+                </div>
+              )}
               {res.type==="image" && (
-                <div className="menu-item" onClick={async()=>{setShowMenu(false);const ok=await copyImageToClipboard(res.fileUrl);showToast(ok?"✅ Image copied!":"🔗 URL copied");}}>
-                  <div className="menu-item-icon">📋</div> Copy image
+                <>
+                  <div className="menu-item" onClick={async()=>{setShowMenu(false);const ok=await copyImageToClipboard(res.fileUrl);showToast(ok?"✅ Image copied!":"🔗 URL copied");}}>
+                    <div className="menu-item-icon">📋</div> Copy image
+                  </div>
+                  <div className="menu-item" onClick={()=>{navigator.clipboard.writeText(res.fileUrl);setShowMenu(false);showToast("🔗 Link copied!");}}>
+                    <div className="menu-item-icon">🔗</div> Copy link
+                  </div>
+                </>
+              )}
+              {(res.type==="pdf"||res.type==="file"||res.type==="audio"||res.type==="video") && (
+                <div className="menu-item" onClick={()=>{navigator.clipboard.writeText(res.fileUrl||"");setShowMenu(false);showToast("🔗 Link copied!");}}>
+                  <div className="menu-item-icon">🔗</div> Copy link
                 </div>
               )}
               {res.type==="image" && (
@@ -1326,11 +1637,17 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
 
       {imgPreview && (
         <div className="img-overlay"
-          onClick={()=>{ setImgPreview(false); setImgScale(1); }}
-          onWheel={e=>{
-            e.preventDefault();
-            setImgScale(prev => Math.min(Math.max(prev - e.deltaY * 0.002, 0.5), 5));
+          id="img-overlay-single"
+          ref={el => {
+            if (el) {
+              el._wheelHandler = el._wheelHandler || ((e) => {
+                e.preventDefault();
+                setImgScale(prev => Math.min(Math.max(prev - e.deltaY * 0.002, 0.5), 5));
+              });
+              el.addEventListener("wheel", el._wheelHandler, { passive: false });
+            }
           }}
+          onClick={()=>{ setImgPreview(false); setImgScale(1); }}
         >
           <img src={res.fileUrl} alt="" onClick={e=>e.stopPropagation()} style={{touchAction:"pinch-zoom", transform:`scale(${imgScale})`, transition:"transform 0.15s", maxWidth:"100%", maxHeight:"88%", objectFit:"contain", borderRadius:6}}/>
           <button className="img-close" onClick={()=>{ setImgPreview(false); setImgScale(1); }}>✕</button>
