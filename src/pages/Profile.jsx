@@ -145,7 +145,7 @@ export default function Profile() {
               {icon:"⏰",bg:"#FFF3E0",label:"Reminders",          sub:"Set reminders for revision",  path:"/reminders"},
               {icon:"📦",bg:"#F3E5F5",label:"Archive",            sub:"View archived topics",        path:"/archive"},
               {icon:"💾",bg:"#E8FAF0",label:"Export Data",        sub:"Backup as JSON or Markdown",  path:"/export"},
-              {icon:"🤖",bg:"var(--accent-bg)",label:"AI Assistant",   sub:"Ask Gemini about your content",path:"/ai"},
+              {icon:"🤖",bg:"var(--accent-bg)",label:"AI Assistant",   sub:"Ask anything about your content",path:"/ai"},
             ].map((item,i) => (
               <div key={i} className="settings-row" onClick={()=>navigate(item.path)} style={{cursor:"pointer"}}>
                 <div className="settings-icon" style={{background:item.bg}}>{item.icon}</div>
