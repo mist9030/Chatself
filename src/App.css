@@ -407,7 +407,7 @@ button, .topic-item, .list-item, .menu-item, .bubble,
 .pc-right .topic-page, .pc-right .home-page {
   width: 100% !important; max-width: 100% !important;
   height: 100dvh !important; box-shadow: none !important;
-  background: transparent !important; padding: 0 !important;
+  background: var(--bg) !important; padding: 0 !important;
 }
 .pc-right .bottom-nav { display: none !important; }
 .pc-empty-panel {
