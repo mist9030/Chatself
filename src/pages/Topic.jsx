@@ -2175,11 +2175,19 @@ export default function Topic() {
   const goInfo = () => navigate(`/topic-info/${topicId}/${encodeURIComponent(name)}/${encodeURIComponent(emoji)}/${encodeURIComponent(bg)}`);
 
   return (
-    <div className="topic-page"
+   <div className="topic-page"
       onDrop={e=>{e.preventDefault();handleFiles(e.dataTransfer.files)}}
       onDragOver={e=>e.preventDefault()}
+      style={{
+        display:"flex", flexDirection:"column",
+        overflow:"hidden",
+        position:"fixed",
+        top:0, left:"50%", transform:"translateX(-50%)",
+        width:"100%", maxWidth:480,
+        height:"100%",
+      }}
     >
-      <div className="topic-header">
+      <div className="topic-header" style={{ flexShrink:0, position:"relative", zIndex:10 }}>
         <button className="btn-icon" onClick={handleBack}>
           {selMode
             ? <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -2215,7 +2223,7 @@ export default function Topic() {
         </div>
       )}
 
-      <div className="msg-feed" ref={feedRef} style={{paddingBottom:selMode?"80px":"16px",position:"relative"}} {...pullProps}>
+      <div className="msg-feed" ref={feedRef} style={{paddingBottom:selMode?"80px":"16px", position:"relative", flex:1, overflowY:"auto", minHeight:0}} {...pullProps}>
         <PullIndicator/>
         {resourcesLoading && <ResourceSkeletonList count={4}/>}
         {!resourcesLoading && sorted.length===0 && (
@@ -2295,16 +2303,24 @@ export default function Topic() {
   </div>
 )}
       {!selMode && (
-        <div className="chat-input-bar">
+        <div className="chat-input-bar" onFocus={() => {
+          setTimeout(() => bottomRef.current?.scrollIntoView({ behavior:"smooth", block:"end" }), 350);
+        }}>
           <button className="btn-icon" onClick={()=>fileRef.current?.click()} title="Attach file">
             <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
               <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
             </svg>
           </button>
           <div className="chat-input-wrap">
-            <textarea ref={textareaRef} className="chat-input"
+          <textarea ref={textareaRef} className="chat-input"
               placeholder="Note, link, or paste image..."
               value={text} rows={1}
+              onFocus={() => {
+                setTimeout(() => {
+                  bottomRef.current?.scrollIntoView({ behavior:"smooth", block:"end" });
+                  window.scrollTo(0, 0);
+                }, 400);
+              }}
               autoComplete="off" autoCorrect="off" autoCapitalize="sentences"
               spellCheck="false" enterKeyHint="send" inputMode="text"
               onChange={e=>{
