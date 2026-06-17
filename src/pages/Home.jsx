@@ -100,7 +100,9 @@ export default function Home({ user, activeTopicId }) {
       )}
       <div className="home-header">
         <div className="header-logo">
-          <div className="header-logo-icon">💬</div>
+          <div className="header-logo-icon">
+          <img src="/icon-512.png" style={{width:37,height:37,borderRadius:6}} alt=""/>
+        </div>
           <h1>Chatself</h1>
         </div>
         <div style={{display:"flex",alignItems:"center",gap:6}}>
@@ -170,15 +172,15 @@ export default function Home({ user, activeTopicId }) {
           <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           Topics <div className="nav-dot"/>
         </button>
-        <button className="nav-item" onClick={()=>navigate("/starred")}>
+        <button className="nav-item" onClick={()=>navigate("/starred", { replace: true })}>
           <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
           Starred
         </button>
-        <button className="nav-item" onClick={()=>navigate("/search")}>
+        <button className="nav-item" onClick={()=>navigate("/search", { replace: true })}>
           <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           Search
         </button>
-        <button className="nav-item" onClick={()=>navigate("/profile")}>
+        <button className="nav-item" onClick={()=>navigate("/profile", { replace: true })}>
           <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
           Profile
         </button>

@@ -577,7 +577,7 @@ function FileActionSheet({ file, onClose, onOpen, onDownload, onShare, onCopy, o
 }
 
 // ── GroupBubble — WhatsApp-style gallery for multi-file uploads ───────────────
-function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, selectionMode }) {
+function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, selectionMode, allImagesFlat = [] }) {
   const [previewIdx, setPreviewIdx] = useState(null);
   const [groupMenu, setGroupMenu]   = useState(null);   // { x, y } | "sheet"
   const [fileMenu,  setFileMenu]    = useState(null);   // { file, x, y } | { file, sheet:true }
@@ -590,8 +590,9 @@ function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, sel
 
   const fmt = ts => ts ? ts.toDate().toLocaleTimeString("en", { hour:"2-digit", minute:"2-digit" }) : "";
 
-  const images = items.filter(r => r.type === "image");
-  const others = items.filter(r => r.type !== "image");
+const images = items.filter(r => r.type === "image");
+const others = items.filter(r => r.type !== "image");
+const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
   const caption = items.find(r => r.caption)?.caption || "";
 
   // ── Swipe + Pinch-to-zoom state ─────────────────────────────────────────
@@ -610,13 +611,13 @@ function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, sel
   const goPrev = (e) => {
     if (zoom > 1) return;
     e?.stopPropagation();
-    setPreviewIdx(i => (i - 1 + images.length) % images.length);
+    setPreviewIdx(i => (i - 1 + viewerImages.length) % viewerImages.length);
     setSwipeDelta(0); setZoom(1);
   };
   const goNext = (e) => {
     if (zoom > 1) return;
     e?.stopPropagation();
-    setPreviewIdx(i => (i + 1) % images.length);
+    setPreviewIdx(i => (i + 1) % viewerImages.length);
     setSwipeDelta(0); setZoom(1);
   };
 
@@ -636,7 +637,20 @@ function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, sel
       setSwiping(false); setSwipeDelta(0);
     }
   };
-  const onPreviewTouchMove = () => {}; // handled by non-passive addEventListener in useEffect
+  const onPreviewTouchMove = (e) => {
+    e.preventDefault();
+    if (e.touches.length === 2 && pinchStartDist.current) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy);
+      const next = Math.min(Math.max(pinchStartScale.current * (dist / pinchStartDist.current), 1), 5);
+      setZoom(next);
+    } else if (e.touches.length === 1 && swipeStartX.current !== null && zoom <= 1) {
+      const dx = e.touches[0].clientX - swipeStartX.current;
+      setSwiping(true);
+      setSwipeDelta(dx);
+    }
+  };
   const onPreviewTouchEnd = (e) => {
     pinchStartDist.current = null;
     if (e.touches.length === 0) {
@@ -668,7 +682,7 @@ function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, sel
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [previewIdx, zoom]);
+  }, [previewIdx, zoom, viewerImages.length]);
   const onPreviewWheel = (e) => {
     e.preventDefault();
     setZoom(prev => Math.min(Math.max(prev - e.deltaY*0.004, 1), 5));
@@ -768,7 +782,7 @@ function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, sel
     const imgCell = (img, i, style={}) => (
       <img key={i} src={img.fileUrl} alt="" loading="lazy"
         style={{ ...imgStyle(), ...style }}
-        onClick={e => { e.stopPropagation(); if (!selectionMode) openPreview(i); }}
+        onClick={e => { e.stopPropagation(); if (!selectionMode) { const gi = viewerImages.findIndex(x => x.id === img.id); openPreview(gi >= 0 ? gi : i); } }}
         onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setFileMenu({ file:img, x:e.clientX, y:e.clientY }); }}
         onTouchStart={startFilePress(img)}
         onTouchEnd={endFilePress(img)}
@@ -908,7 +922,7 @@ function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, sel
         >
           <div style={{ position:"relative", display:"flex", alignItems:"center", justifyContent:"center", width:"100%", height:"100%", overflow:"hidden" }}>
             <img
-              src={images[previewIdx].fileUrl} alt=""
+              src={viewerImages[previewIdx].fileUrl} alt=""
               onClick={onPreviewDoubleTap}
               style={{
                 maxWidth:"92%", maxHeight:"82%", objectFit:"contain", borderRadius:8,
@@ -919,10 +933,10 @@ function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, sel
                 cursor: zoom > 1 ? "zoom-out" : "zoom-in",
               }}
             />
-            {images.length > 1 && (
+            {viewerImages.length > 1 && (
               <button onClick={goPrev} style={{ position:"absolute", left:12, top:"50%", transform:"translateY(-50%)", width:38, height:38, borderRadius:"50%", background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", color:"#fff", fontSize:18, cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", backdropFilter:"blur(8px)" }}>‹</button>
             )}
-            {images.length > 1 && (
+            {viewerImages.length > 1 && (
               <button onClick={goNext} style={{ position:"absolute", right:12, top:"50%", transform:"translateY(-50%)", width:38, height:38, borderRadius:"50%", background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", color:"#fff", fontSize:18, cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", backdropFilter:"blur(8px)" }}>›</button>
             )}
           </div>
@@ -936,9 +950,9 @@ function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, sel
             </button>
           )}
 
-          {images.length > 1 && (
+          {viewerImages.length > 1 && (
             <div style={{ display:"flex", gap:6, justifyContent:"center", position:"absolute", bottom:72, left:0, right:0 }}>
-              {images.map((_, i) => (
+              {viewerImages.map((_, i) => (
                 <div key={i} onClick={e => { e.stopPropagation(); setPreviewIdx(i); }}
                   style={{ width:i===previewIdx?20:7, height:7, borderRadius:4, cursor:"pointer",
                     background:i===previewIdx?"#fff":"rgba(255,255,255,0.38)",
@@ -950,20 +964,20 @@ function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, sel
           {/* Per-image actions bar */}
           <div style={{ position:"absolute", bottom:16, left:0, right:0, display:"flex", justifyContent:"center", gap:10 }}>
             <button className="img-dl"
-              onClick={e => { e.stopPropagation(); shareFile(images[previewIdx]); }}
+              onClick={e => { e.stopPropagation(); shareFile(viewerImages[previewIdx]); }}
               style={{ display:"flex", alignItems:"center", gap:6 }}>
               📤 Share
             </button>
             <button className="img-dl"
-              onClick={e => { e.stopPropagation(); window.open(images[previewIdx].fileUrl,"_blank"); }}
+              onClick={e => { e.stopPropagation(); window.open(viewerImages[previewIdx].fileUrl,"_blank"); }}
               style={{ display:"flex", alignItems:"center", gap:6 }}>
               📥 Download
             </button>
           </div>
 
           <div style={{ position:"absolute", bottom:72, left:0, right:0, textAlign:"center", color:"rgba(255,255,255,0.75)", fontSize:12, fontWeight:600 }}>
-            {images[previewIdx]?.fileName || ""}
-            {images.length > 1 && <span style={{ marginLeft:8, opacity:0.6 }}>{previewIdx+1} / {images.length}</span>}
+            {viewerImages[previewIdx]?.fileName || ""}
+            {viewerImages.length > 1 && <span style={{ marginLeft:8, opacity:0.6 }}>{previewIdx+1} / {viewerImages.length}</span>}
           </div>
         </div>
       )}
@@ -1224,11 +1238,14 @@ function MoveOrCopyModal({ mode, res, uid, currentTopicId, onClose }) {
 }
 
 // ── Resource bubble ───────────────────────────────────────────────────────────
-function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, selectionMode }) {
+function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, selectionMode, allImages = [] }) {
   const [showMenu, setShowMenu]   = useState(false);
   const [pcMenu, setPcMenu]       = useState(null);
   const [imgPreview, setImgPreview] = useState(false);
-  const [imgScale, setImgScale]       = useState(1);
+  const [imgScale, setImgScale]     = useState(1);
+  const [imgPan, setImgPan]         = useState({ x: 0, y: 0 });
+  const [imgIdx, setImgIdx] = useState(0);
+  const imgTouchRef                 = useRef({});
   const [editModal, setEditModal] = useState(false);
   const [editText, setEditText]   = useState("");
   const [tagModal, setTagModal]   = useState(false);
@@ -1322,6 +1339,17 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
   // Runs at ResourceBubble top level so it follows Rules of Hooks
   // isStuckLink: true when preview hasn't been fetched yet
   // Catches both old saves (title===URL) and new saves (title===domain)
+
+  useEffect(() => {
+  if (!imgPreview) return;
+  const h = (e) => {
+    if (e.key === "Escape") { setImgPreview(false); setImgScale(1); setImgPan({x:0,y:0}); }
+    if (e.key === "ArrowRight" && imgScale <= 1) setImgIdx(i => { if (i+1 >= allImages.length) return i; setImgScale(1); setImgPan({x:0,y:0}); return i+1; });
+    if (e.key === "ArrowLeft"  && imgScale <= 1) setImgIdx(i => { if (i-1 < 0) return i; setImgScale(1); setImgPan({x:0,y:0}); return i-1; });
+  };
+  window.addEventListener("keydown", h);
+  return () => window.removeEventListener("keydown", h);
+}, [imgPreview, imgScale, allImages.length]);
   const isStuckLink = res.type === "link" && res.linkPreviewDone === false;
 
   useEffect(() => {
@@ -1389,7 +1417,7 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
           <div style={{position:"relative",display:"inline-block",maxWidth:"100%"}}>
             <img
               src={res.fileUrl} alt="" loading="lazy"
-              onClick={() => { if (!selectionMode) setImgPreview(true); }}
+              onClick={() => { if (!selectionMode) { const idx = allImages.findIndex(x=>x.id===res.id); setImgIdx(idx>=0?idx:0); setImgPreview(true); } }}
               onLoad={e=>{ e.target.style.filter="none"; e.target.style.transform="scale(1)"; }}
               onError={e=>{ e.target.style.filter="none"; e.target.style.transform="scale(1)"; }}
               style={{
@@ -1636,27 +1664,116 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
       )}
 
       {imgPreview && (
-        <div className="img-overlay"
+        <div
+          className="img-overlay"
           id="img-overlay-single"
           ref={el => {
             if (el) {
               el._wheelHandler = el._wheelHandler || ((e) => {
                 e.preventDefault();
-                setImgScale(prev => Math.min(Math.max(prev - e.deltaY * 0.002, 0.5), 5));
+                setImgScale(prev => {
+                  const next = Math.min(Math.max(prev - e.deltaY * 0.003, 1), 5);
+                  if (next === 1) setImgPan({ x: 0, y: 0 });
+                  return next;
+                });
               });
               el.addEventListener("wheel", el._wheelHandler, { passive: false });
             }
           }}
-          onClick={()=>{ setImgPreview(false); setImgScale(1); }}
+          onClick={e => {
+            if (imgScale <= 1) { setImgPreview(false); setImgScale(1); setImgPan({ x:0, y:0 }); }
+          }}
+          onTouchStart={e => {
+            const t = imgTouchRef.current;
+            if (e.touches.length === 2) {
+              const dx = e.touches[0].clientX - e.touches[1].clientX;
+              const dy = e.touches[0].clientY - e.touches[1].clientY;
+              t.pinchDist = Math.hypot(dx, dy);
+              t.pinchScale = imgScale;
+              t.lastTap = 0;
+            } else if (e.touches.length === 1) {
+              t.dragStart = { x: e.touches[0].clientX - imgPan.x, y: e.touches[0].clientY - imgPan.y };
+              t.swipeStartX = e.touches[0].clientX;
+              t.swipeDx = 0;
+              t.moved = false;
+              // double tap
+              const now = Date.now();
+              if (now - (t.lastTap || 0) < 300) {
+                e.preventDefault();
+                if (imgScale > 1) { setImgScale(1); setImgPan({ x:0, y:0 }); }
+                else { setImgScale(2.5); }
+                t.lastTap = 0;
+              } else {
+                t.lastTap = now;
+              }
+            }
+          }}
+          onTouchMove={e => {
+            e.preventDefault();
+            const t = imgTouchRef.current;
+            if (e.touches.length === 1 && imgScale <= 1 && t.dragStart) {
+              t.swipeDx = e.touches[0].clientX - (t.swipeStartX || e.touches[0].clientX);
+            }
+            if (e.touches.length === 2 && t.pinchDist) {
+              const dx = e.touches[0].clientX - e.touches[1].clientX;
+              const dy = e.touches[0].clientY - e.touches[1].clientY;
+              const dist = Math.hypot(dx, dy);
+              const next = Math.min(Math.max(t.pinchScale * (dist / t.pinchDist), 1), 5);
+              setImgScale(next);
+              if (next === 1) setImgPan({ x:0, y:0 });
+            } else if (e.touches.length === 1 && imgScale > 1 && t.dragStart) {
+              t.moved = true;
+              setImgPan({
+                x: e.touches[0].clientX - t.dragStart.x,
+                y: e.touches[0].clientY - t.dragStart.y,
+              });
+            }
+          }}
+          onTouchEnd={e => {
+            const t = imgTouchRef.current;
+            if (e.touches.length === 0 && imgScale <= 1 && t.swipeDx !== undefined) {
+              if (t.swipeDx < -60 && imgIdx < allImages.length - 1) {
+                setImgIdx(i => i + 1); setImgScale(1); setImgPan({x:0,y:0});
+              } else if (t.swipeDx > 60 && imgIdx > 0) {
+                setImgIdx(i => i - 1); setImgScale(1); setImgPan({x:0,y:0});
+              } else if (!t.moved && imgScale <= 1) {
+                // single tap = close
+              }
+            }
+            t.pinchDist = null; t.moved = false; t.swipeDx = undefined;
+          }}
+          style={{ touchAction: "none" }}
         >
-          <img src={res.fileUrl} alt="" onClick={e=>e.stopPropagation()} style={{touchAction:"pinch-zoom", transform:`scale(${imgScale})`, transition:"transform 0.15s", maxWidth:"100%", maxHeight:"88%", objectFit:"contain", borderRadius:6}}/>
-          <button className="img-close" onClick={()=>{ setImgPreview(false); setImgScale(1); }}>✕</button>
-          <div style={{position:"absolute",top:16,left:16,display:"flex",gap:8}}>
-            <button onClick={e=>{e.stopPropagation();setImgScale(s=>Math.min(s+0.3,5));}} style={{width:34,height:34,borderRadius:"50%",background:"rgba(255,255,255,0.15)",border:"none",color:"#fff",fontSize:18,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>+</button>
-            <button onClick={e=>{e.stopPropagation();setImgScale(1);}} style={{width:34,height:34,borderRadius:"50%",background:"rgba(255,255,255,0.15)",border:"none",color:"#fff",fontSize:12,fontWeight:700,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>1:1</button>
-            <button onClick={e=>{e.stopPropagation();setImgScale(s=>Math.max(s-0.3,0.5));}} style={{width:34,height:34,borderRadius:"50%",background:"rgba(255,255,255,0.15)",border:"none",color:"#fff",fontSize:20,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>−</button>
-          </div>
-          <button className="img-dl" onClick={e=>{e.stopPropagation();downloadFile(res.fileUrl,res.fileName||"image.jpg");showToast("⬇️ Downloading...");}}>
+          <img
+            src={(allImages[imgIdx]||res).fileUrl} alt=""
+            onClick={e => e.stopPropagation()}
+            style={{
+              maxWidth: "92%", maxHeight: "82%",
+              objectFit: "contain", borderRadius: 6,
+              transform: `scale(${imgScale}) translate(${imgPan.x / imgScale}px, ${imgPan.y / imgScale}px)`,
+              transition: imgTouchRef.current.pinchDist ? "none" : "transform 0.2s cubic-bezier(.4,0,.2,1)",
+              userSelect: "none", WebkitUserSelect: "none",
+              cursor: imgScale > 1 ? "grab" : "zoom-in",
+            }}
+          />
+          <button className="img-close" onClick={() => { setImgPreview(false); setImgScale(1); setImgPan({ x:0, y:0 }); }}>✕</button>
+          {imgScale > 1 && (
+            <button onClick={e => { e.stopPropagation(); setImgScale(1); setImgPan({ x:0, y:0 }); }}
+              style={{ position:"absolute", top:16, left:16, background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", borderRadius:20, color:"#fff", fontSize:12, fontWeight:700, padding:"5px 13px", cursor:"pointer" }}>
+              {imgScale.toFixed(1)}× · Reset
+            </button>
+          )}
+          {allImages.length > 1 && (
+            <div style={{ position:"absolute", bottom:72, left:0, right:0, display:"flex", gap:6, justifyContent:"center" }}>
+              {allImages.map((_, i) => (
+                <div key={i} onClick={e => { e.stopPropagation(); setImgIdx(i); setImgScale(1); setImgPan({x:0,y:0}); }}
+                  style={{ width:i===imgIdx?20:7, height:7, borderRadius:4, cursor:"pointer",
+                    background:i===imgIdx?"#fff":"rgba(255,255,255,0.38)",
+                    transition:"all 0.22s" }}/>
+              ))}
+            </div>
+          )}
+          <button className="img-dl" onClick={e => { e.stopPropagation(); downloadFile(res.fileUrl, res.fileName||"image.jpg"); showToast("⬇️ Downloading..."); }}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
@@ -1847,7 +1964,22 @@ export default function Topic() {
     window.addEventListener("popstate", h);
     return () => window.removeEventListener("popstate", h);
   }, [selMode]);
-
+useEffect(() => {
+    const page = document.querySelector(".topic-page");
+    if (!page) return;
+    const h = window.innerHeight;
+    page.style.height = h + "px";
+    page.style.maxHeight = h + "px";
+    const onRotate = () => {
+      setTimeout(() => {
+        const newH = window.innerHeight;
+        page.style.height = newH + "px";
+        page.style.maxHeight = newH + "px";
+      }, 300);
+    };
+    window.addEventListener("orientationchange", onRotate);
+    return () => window.removeEventListener("orientationchange", onRotate);
+  }, []);
   const updateMeta = async preview => {
     try {
       await updateDoc(doc(db,"users",uid,"topics",topicId), {
@@ -2135,10 +2267,10 @@ export default function Topic() {
     setBulkTag(false);
   };
 
-  const handleBack = () => {
-    if (selMode) { setSelected(new Set()); return; }
-    navigate("/", { replace: true });
-  };
+ const handleBack = () => {
+  if (selMode) { setSelected(new Set()); return; }
+  navigate("/");
+};
 
   const allTags = [...new Set(resources.flatMap(r=>r.tags||[]))];
   const filtered = activeTag ? resources.filter(r=>r.tags?.includes(activeTag)) : resources;
@@ -2169,6 +2301,11 @@ export default function Topic() {
   })();
   const pinned   = resources.filter(r=>r.isPinned);
 
+  const allImagesFlat = renderable.flatMap(row => {
+  if (row.type === "group") return row.items.filter(r => r.type === "image");
+  if (row.res?.type === "image") return [row.res];
+  return [];
+});
   const name  = decodeURIComponent(topicName||"Topic");
   const emoji = decodeURIComponent(topicEmoji||"📚");
   const bg    = decodeURIComponent(topicBg||"#E1F5EE");
@@ -2182,9 +2319,10 @@ export default function Topic() {
         display:"flex", flexDirection:"column",
         overflow:"hidden",
         position:"fixed",
-        top:0, left:"50%", transform:"translateX(-50%)",
+        top:0, bottom:0,
+        left:"50%",
+        transform:"translateX(-50%)",
         width:"100%", maxWidth:480,
-        height:"100%",
       }}
     >
       <div className="topic-header" style={{ flexShrink:0, position:"relative", zIndex:10 }}>
@@ -2237,13 +2375,14 @@ export default function Topic() {
           if (row.type === "group") return (
             <div key={row.id} id={`res-${row.id}`} style={{display:"flex",flexDirection:"column",alignItems:"flex-end"}}>
               <GroupBubble
-                items={row.items}
-                topicId={topicId} uid={uid}
-                onDelete={deleteResources}
-                selectedIds={selectedIds}
-                onSelect={toggleSel}
-                selectionMode={selMode}
-              />
+  items={row.items}
+  topicId={topicId} uid={uid}
+  onDelete={deleteResources}
+  selectedIds={selectedIds}
+  onSelect={toggleSel}
+  selectionMode={selMode}
+  allImagesFlat={allImagesFlat}
+/>
             </div>
           );
           const r = row.res;
@@ -2252,6 +2391,7 @@ export default function Topic() {
               <ResourceBubble res={r} topicId={topicId} uid={uid}
                 onDelete={deleteResources} isSelected={selectedIds.has(r.id)}
                 onSelect={toggleSel} selectionMode={selMode}
+                allImages={allImagesFlat}
               />
             </div>
           );
@@ -2318,7 +2458,6 @@ export default function Topic() {
               onFocus={() => {
                 setTimeout(() => {
                   bottomRef.current?.scrollIntoView({ behavior:"smooth", block:"end" });
-                  window.scrollTo(0, 0);
                 }, 400);
               }}
               autoComplete="off" autoCorrect="off" autoCapitalize="sentences"

@@ -98,7 +98,9 @@ export default function App() {
       {/* Aurora orbs */}
       <div style={{position:"absolute",width:320,height:320,borderRadius:"50%",background:"radial-gradient(circle,rgba(5,150,105,0.18) 0%,transparent 70%)",top:"10%",left:"50%",transform:"translateX(-50%)",pointerEvents:"none"}}/>
       <div style={{position:"absolute",width:240,height:240,borderRadius:"50%",background:"radial-gradient(circle,rgba(99,102,241,0.12) 0%,transparent 70%)",bottom:"15%",right:"10%",pointerEvents:"none"}}/>
-      <div className="splash-logo">💬</div>
+      <div className="splash-logo">
+        <img src="/icon-192.png" style={{width:100,height:100,borderRadius:16}} alt=""/>
+      </div>
       <p className="splash-name">Chatself</p>
       <p className="splash-sub">Your personal knowledge vault</p>
       <div className="splash-spinner"/>

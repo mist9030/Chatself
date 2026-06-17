@@ -19,7 +19,7 @@ export default function TopicItem({ topic, onLongPress, isActive }) {
 
   const go = () => {
     if (didLong.current) return;
-    navigate(`/topic/${topic.id}/${encodeURIComponent(topic.name)}/${encodeURIComponent(topic.emoji||"📚")}/${encodeURIComponent(topic.bg||"#E1F5EE")}`);
+    navigate(`/topic/${topic.id}/${encodeURIComponent(topic.name)}/${encodeURIComponent(topic.emoji||"📚")}/${encodeURIComponent(topic.bg||"#E1F5EE")}`,);
   };
 
   // Fix #4/#6: Proper long press that doesn't trigger Google Search

@@ -84,7 +84,9 @@ export default function Auth() {
       <div className="auth-bg-blob"/>
       <div className="auth-bg-blob2"/>
 
-      <div className="auth-logo">💬</div>
+      <div className="auth-logo">
+          <img src="/icon-120.png" alt=""/>
+        </div>
       <h1 className="auth-title">Chatself</h1>
       <p className="auth-sub">
         {mode === "forgot"
