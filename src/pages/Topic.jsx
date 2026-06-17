@@ -1964,22 +1964,7 @@ export default function Topic() {
     window.addEventListener("popstate", h);
     return () => window.removeEventListener("popstate", h);
   }, [selMode]);
-useEffect(() => {
-    const page = document.querySelector(".topic-page");
-    if (!page) return;
-    const h = window.innerHeight;
-    page.style.height = h + "px";
-    page.style.maxHeight = h + "px";
-    const onRotate = () => {
-      setTimeout(() => {
-        const newH = window.innerHeight;
-        page.style.height = newH + "px";
-        page.style.maxHeight = newH + "px";
-      }, 300);
-    };
-    window.addEventListener("orientationchange", onRotate);
-    return () => window.removeEventListener("orientationchange", onRotate);
-  }, []);
+
   const updateMeta = async preview => {
     try {
       await updateDoc(doc(db,"users",uid,"topics",topicId), {
