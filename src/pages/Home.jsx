@@ -106,9 +106,9 @@ export default function Home({ user, activeTopicId }) {
           <h1>Chatself</h1>
         </div>
         <div style={{display:"flex",alignItems:"center",gap:6}}>
-          <button className="btn-icon" onClick={toggle} title={dark?"Light mode":"Dark mode"} style={{fontSize:17}}>
-            {dark ? "☀️" : "🌙"}
-          </button>
+          <button className="btn-icon" onClick={() => navigate("/ai")} title="AI Assistant" style={{fontSize:17}}>
+            ✨       
+            </button>
           <button className="btn-icon" onClick={() => navigate("/profile")}>
           {user.photoURL
             ? <img src={user.photoURL} referrerPolicy="no-referrer" alt="" style={{width:32,height:32,borderRadius:"50%",border:"2.5px solid var(--green)",boxShadow:"0 0 0 2px var(--green-glass)"}}/>

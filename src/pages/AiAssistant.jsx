@@ -76,7 +76,37 @@ export default function AiAssistant() {
   const abortRef      = useRef(null);
   const fileInputRef  = useRef(null);
 
-  // ── Load API key from Firebase (syncs across devices) ────────────────────
+  // ── Clipboard paste — Ctrl+V image support ───────────────────────────────
+  useEffect(() => {
+    const handlePaste = async (e) => {
+      if (loading || attLoading || attachment) return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type.startsWith("image/")) {
+          e.preventDefault();
+          const file = item.getAsFile();
+          if (!file) return;
+          // Rename pasted file with timestamp
+          const named = new File([file], `paste-${Date.now()}.png`, { type: file.type });
+          setAttLoading(true);
+          showToast("📋 Image pasted — loading…");
+          try {
+            const base64     = await fileToBase64(named);
+            const previewUrl = URL.createObjectURL(named);
+            setAttachment({ file:named, type:"image", previewUrl, name:named.name, base64, mimeType:named.type });
+            showToast("✅ Pasted! Add a question and send.");
+          } catch(err) {
+            showToast("❌ Paste failed: " + err.message);
+          }
+          setAttLoading(false);
+          return; // only first image
+        }
+      }
+    };
+    window.addEventListener("paste", handlePaste);
+    return () => window.removeEventListener("paste", handlePaste);
+  }, [loading, attLoading, attachment, apiKey]);
   useEffect(() => {
     if (!uid) return;
     const ref = doc(db, "users", uid, "settings", "ai");
@@ -112,8 +142,8 @@ export default function AiAssistant() {
   const saveKey = async () => {
     const trimmed = keyInput.trim();
     if (!trimmed) return;
-    if (!trimmed.startsWith("gsk_")) {
-      showToast("❌ Invalid key — should start with gsk_");
+    if (trimmed.length < 20) {
+      showToast("❌ Key too short — check and try again");
       return;
     }
     try {
@@ -162,21 +192,16 @@ export default function AiAssistant() {
     );
   }, [uid, chatList]);
 
-  // ── File attachment handling ──────────────────────────────────────────────
-  const handleFileSelect = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-
+  // ── Shared file processor (used by file picker + paste) ──────────────────
+  const processFile = async (file) => {
     const isImage = file.type.startsWith("image/");
-    const isAudio = file.type.startsWith("audio/") || file.name.match(/\.(mp3|wav|ogg|m4a|flac|webm|opus)$/i);
+    const isAudio = file.type.startsWith("audio/") || /\.(mp3|wav|ogg|m4a|flac|webm|opus)$/i.test(file.name);
     const isPdf   = file.type === "application/pdf" || file.name.endsWith(".pdf");
 
     if (!isImage && !isAudio && !isPdf) {
       showToast("⚠️ Only images, audio, and PDFs are supported");
       return;
     }
-
     const maxMB = isImage ? MAX_IMAGE_MB : isAudio ? MAX_AUDIO_MB : MAX_PDF_MB;
     if (file.size > maxMB * 1024 * 1024) {
       showToast(`⚠️ File too large — max ${maxMB}MB`);
@@ -188,48 +213,67 @@ export default function AiAssistant() {
 
     try {
       if (isImage) {
-        // Convert to base64 for Groq vision
-        const base64 = await fileToBase64(file);
+        const base64    = await fileToBase64(file);
         const previewUrl = URL.createObjectURL(file);
-        setAttachment({ file, type:"image", previewUrl, name:file.name, base64, mimeType:file.type });
-        showToast("✅ Image ready — add a question!");
+        setAttachment({ file, type:"image", previewUrl, name: file.name || "pasted-image.png", base64, mimeType: file.type || "image/png" });
+        showToast("✅ Image ready — ask anything about it!");
 
       } else if (isAudio) {
-        // Transcribe with Groq Whisper immediately
         const previewUrl = URL.createObjectURL(file);
         setAttachment({ file, type:"audio", previewUrl, name:file.name, transcribing:true });
         showToast("🎙️ Transcribing audio…");
-
         const form = new FormData();
         form.append("file", file, file.name);
         form.append("model", GROQ_AUDIO_MODEL);
         form.append("response_format", "text");
-
-        const res  = await fetch(GROQ_AUDIO_URL, {
-          method:  "POST",
-          headers: { "Authorization": `Bearer ${apiKey}` },
-          body:    form,
+        const res = await fetch(GROQ_AUDIO_URL, {
+          method:"POST", headers:{"Authorization":`Bearer ${apiKey}`}, body:form
         });
         const transcript = await res.text();
         if (!res.ok) throw new Error(transcript);
-
         setAttachment({ file, type:"audio", previewUrl, name:file.name, transcript, transcribing:false });
         showToast("✅ Transcribed! Ask anything about it.");
 
       } else if (isPdf) {
-        // Extract text from PDF using PDF.js
         const text = await extractPdfText(file);
-        const previewUrl = null;
-        setAttachment({ file, type:"pdf", previewUrl, name:file.name, pdfText:text });
+        setAttachment({ file, type:"pdf", previewUrl:null, name:file.name, pdfText:text });
         showToast(`✅ PDF read — ${text.length} chars extracted`);
       }
     } catch(err) {
       console.error("Attachment error:", err);
-      showToast("❌ Failed: " + (err.message?.slice(0,50) || "Try again"));
+      showToast("❌ " + (err.message?.slice(0,50) || "Try again"));
       setAttachment(null);
     }
     setAttLoading(false);
   };
+
+  // ── File picker ───────────────────────────────────────────────────────────
+  const handleFileSelect = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) await processFile(file);
+  };
+
+  // ── Ctrl+V / paste image (screenshot, clipboard image) ───────────────────
+  const handlePaste = useCallback(async (e) => {
+    if (attachment || attLoading) return; // already has attachment
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.type.startsWith("image/")) {
+        e.preventDefault();
+        const file = item.getAsFile();
+        if (file) { await processFile(file); return; }
+      }
+    }
+    // If no image in clipboard, let normal paste happen (text)
+  }, [attachment, attLoading, apiKey]);
+
+  // ── Attach paste handler to window ───────────────────────────────────────
+  useEffect(() => {
+    window.addEventListener("paste", handlePaste);
+    return () => window.removeEventListener("paste", handlePaste);
+  }, [handlePaste]);
 
   const fileToBase64 = (file) => new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -1147,17 +1191,17 @@ Rules:
           style={{display:"none"}} onChange={handleFileSelect}/>
 
         {/* Attach button */}
-        <button className="btn-icon" style={{flexShrink:0}}
+        <button className="btn-icon" style={{flexShrink:0,position:"relative"}}
           onClick={()=>fileInputRef.current?.click()}
           disabled={loading||attLoading||!!attachment}
-          title="Attach image, audio, or PDF">
+          title="Attach image/audio/PDF · or Ctrl+V to paste">
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/>
           </svg>
         </button>
-        <div className="chat-input-wrap">
+        <div className="chat-input-wrap" style={{position:"relative"}}>
           <textarea ref={textareaRef} className="chat-input"
-            placeholder={apiKey?"Ask about your saved content…":"Add Groq API key first →"}
+            placeholder={apiKey ? (attachment ? "Add a question (or send as-is)…" : "Ask anything… or Ctrl+V to paste image") : "Add Groq API key first →"}
             value={input}
             onChange={e=>{setInput(e.target.value);e.target.style.height="auto";e.target.style.height=Math.min(e.target.scrollHeight,120)+"px";}}
             onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send();}}}
@@ -1173,7 +1217,7 @@ Rules:
             ⏹
           </button>
         ) : (
-          <button className="send-btn" onClick={send} disabled={!input.trim()||loading||!apiKey}>
+          <button className="send-btn" onClick={send} disabled={(!input.trim()&&!attachment)||loading||!apiKey}>
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
               <line x1="22" y1="2" x2="11" y2="13"/>
               <polygon points="22 2 15 22 11 13 2 9 22 2"/>

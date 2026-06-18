@@ -692,6 +692,7 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
   const pressTimer = useRef(null);
   const pressDidLong = useRef(false);
   const startGroupPress = (e) => {
+    if (e.touches.length > 1) return;
     pressDidLong.current = false;
     pressTimer.current = setTimeout(() => {
       pressDidLong.current = true;
@@ -705,6 +706,7 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
   // ── Per-file long press ──────────────────────────────────────────────────
   const fileTimers = useRef({});
   const startFilePress = (file) => (e) => {
+    if (e.touches.length > 1) return;
     fileTimers.current[file.id] = setTimeout(() => {
       try { navigator.vibrate?.(50); } catch {}
       setFileMenu({ file, sheet: true });
@@ -786,6 +788,7 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
         onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setFileMenu({ file:img, x:e.clientX, y:e.clientY }); }}
         onTouchStart={startFilePress(img)}
         onTouchEnd={endFilePress(img)}
+        onTouchCancel={endFilePress(img)}
       />
     );
 
@@ -846,6 +849,7 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
         }}
         onTouchStart={startGroupPress}
         onTouchEnd={endGroupPress}
+        onTouchCancel={endGroupPress}
         onContextMenu={e => {
           e.preventDefault(); e.stopPropagation();
           if (selectionMode) { items.forEach(r => onSelect(r.id)); return; }
@@ -877,6 +881,7 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
                 onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setFileMenu({ file:r, x:e.clientX, y:e.clientY }); }}
                 onTouchStart={startFilePress(r)}
                 onTouchEnd={endFilePress(r)}
+                onTouchCancel={endFilePress(r)}
                 onMouseEnter={e => e.currentTarget.style.background="var(--bg3)"}
                 onMouseLeave={e => e.currentTarget.style.background="transparent"}
               >
@@ -1291,6 +1296,7 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
   const startPress = e => {
     // Prevent browser's default long press behavior (text selection, callout)
     if (["IMG","A","BUTTON","VIDEO","AUDIO","INPUT","TEXTAREA"].includes(e.target.tagName)) return;
+    if (e.touches.length > 1) return; 
     touchStartX.current = e.touches?.[0]?.clientX ?? null;
     touchStartY.current = e.touches?.[0]?.clientY ?? null;
     didLong.current = false;
@@ -1546,6 +1552,7 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
         onTouchStart={startPress}
         onTouchMove={onTouchMoveSwipe}
         onTouchEnd={endSwipe}
+        onTouchCancel={endPress}
         // Fix #4: Prevent callout and selection on touch
         style={{
           ...(isSelected?{outline:"2px solid var(--green)",outlineOffset:2,background:"var(--green-bg)"}:{}),
