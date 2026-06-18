@@ -12,6 +12,9 @@ import { downloadFile, copyImageToClipboard } from "../lib/download";
 import { ResourceSkeletonList } from "../components/Skeletons";
 import usePullToRefresh from "../hooks/usePullToRefresh";
 import { haptic } from "../lib/haptic";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import remarkBreaks from "remark-breaks";
 
 const CLOUD_NAME   = "di0hvyxcl";
 const UPLOAD_PRESET = "chatself_uploads";
@@ -1394,27 +1397,27 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
 
   const body = () => {
     if (res.type==="text") {
-      const isCode = res.content?.startsWith("```") || res.content?.startsWith("    ");
-      if (isCode) {
-        const lang = res.content.startsWith("```") ? res.content.split("\n")[0].replace("```","").trim() : "";
-        const codeContent = res.content.startsWith("```")
-          ? res.content.split("\n").slice(1).join("\n").replace(/```$/, "").trimEnd()
-          : res.content;
-        return (
-          <div>
-            {lang && <div style={{fontSize:10,fontWeight:700,color:"var(--accent)",marginBottom:4,letterSpacing:0.5,textTransform:"uppercase"}}>{lang}</div>}
-            <pre style={{
-              fontFamily:"'Fira Code','Cascadia Code','Consolas',monospace",
-              fontSize:12, lineHeight:1.6,
-              background:"var(--bg3)", color:"var(--text)",
-              padding:"10px 12px", borderRadius:10,
-              overflowX:"auto", whiteSpace:"pre",
-              margin:0, border:"1px solid var(--border)"
-            }}>{codeContent}</pre>
-          </div>
-        );
-      }
-      return <div className="bubble-text"><p>{res.content}</p></div>;
+      return (
+        <div className="bubble-text bubble-markdown">
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm, remarkBreaks]}
+            components={{
+              pre({ children, ...props }) {
+                const codeEl = Array.isArray(children) ? children[0] : children;
+                const lang = /language-(\w+)/.exec(codeEl?.props?.className || "")?.[1] || "";
+                return (
+                  <div>
+                    {lang && <div className="md-code-lang">{lang}</div>}
+                    <pre {...props}>{children}</pre>
+                  </div>
+                );
+              },
+            }}
+          >
+            {res.content}
+          </ReactMarkdown>
+        </div>
+      );
     }
 
     if (res.type==="image") {

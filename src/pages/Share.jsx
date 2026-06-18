@@ -126,6 +126,24 @@ export default function Share() {
   const [topicSearch, setSearch]    = useState("");
   const [caption,     setCaption]   = useState("");
 
+
+  const [showNewTopic, setShowNewTopic] = useState(false);
+const [newTopicName, setNewTopicName] = useState("");
+
+const createAndSave = async () => {
+  const trimmed = newTopicName.trim();
+  if (!trimmed) return;
+  try {
+    const ref = await addDoc(collection(db,"users",uid,"topics"), {
+      name: trimmed, emoji: "📚", bg: "#E1F5EE",
+      resourceCount: 0, lastPreview: "No resources yet",
+      isPinned: false, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    });
+    await save({ id: ref.id, name: trimmed, emoji: "📚", bg: "#E1F5EE" });
+  } catch (e) {
+    showToast("❌ " + (e.message || "Failed to create topic"));
+  }
+};
   // Shared content
   const [textContent, setTextContent] = useState("");
   const [sharedFiles, setSharedFiles] = useState([]);  // File objects
@@ -329,7 +347,30 @@ export default function Share() {
       <p style={{ fontSize:11, fontWeight:800, color:"var(--text4)", padding:"14px 16px 5px", textTransform:"uppercase", letterSpacing:1.2 }}>
         Choose a topic
       </p>
-
+<div style={{ padding:"0 14px 8px" }}>
+        {!showNewTopic ? (
+          <div className="topic-item" onClick={() => setShowNewTopic(true)} style={{ background:"var(--bg3)" }}>
+            <div className="topic-avatar" style={{ background:"var(--bg2)", border:"1.5px dashed var(--border2)" }}>➕</div>
+            <div className="topic-info">
+              <div className="topic-name">Create new topic</div>
+              <div className="topic-preview">Save here instantly</div>
+            </div>
+          </div>
+        ) : (
+          <div style={{ display:"flex", gap:8, padding:"10px 12px", background:"var(--bg3)", borderRadius:14 }}>
+            <input className="modal-input" style={{ margin:0, flex:1 }}
+              placeholder="New topic name..." value={newTopicName}
+              onChange={e => setNewTopicName(e.target.value)}
+              onKeyDown={e => { if (e.key === "Enter") createAndSave(); }}
+              autoFocus
+            />
+            <button className="btn-create" style={{ flex:"none", padding:"0 16px", margin:0 }}
+              disabled={!newTopicName.trim() || saving}
+              onClick={createAndSave}>Create</button>
+          </div>
+        )}
+      </div>
+      
       {topics.length > 4 && (
         <div style={{ padding:"0 14px 6px" }}>
           <div style={{ display:"flex", alignItems:"center", gap:8, padding:"8px 12px", background:"var(--bg3)", borderRadius:12 }}>

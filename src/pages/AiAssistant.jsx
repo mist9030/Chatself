@@ -312,18 +312,24 @@ export default function AiAssistant() {
 
   // ── Load Firestore topic context ──────────────────────────────────────────
   const loadContext = async () => {
-    showToast("📚 Loading your topics…");
+    
     try {
-      // No orderBy on topics — prevents skipping topics without updatedAt
       const tSnap = await getDocs(collection(db, "users", uid, "topics"));
       const topics = [];
 
       for (const tDoc of tSnap.docs) {
-        const data  = tDoc.data();
-        const topic = { name: data.name || tDoc.id, emoji: data.emoji || "", resources: [] };
+        const data = tDoc.data();
+        if (data.isArchived) continue;
+        const topic = {
+          name: data.name || tDoc.id,
+          emoji: data.emoji || "",
+          subOf: data.parentId || null,
+          knownCount: data.resourceCount || 0,
+          resources: [],
+          fetchFailed: false,
+        };
 
         try {
-          // No orderBy on resources — prevents skipping resources without createdAt
           const rSnap = await getDocs(
             collection(db, "users", uid, "topics", tDoc.id, "resources")
           );
@@ -338,31 +344,40 @@ export default function AiAssistant() {
             else if (r.type==="audio")                topic.resources.push({ type:"audio", name:r.fileName, tags:r.tags });
             else                                      topic.resources.push({ type:r.type,  name:r.fileName||r.content?.slice(0,60) });
           }
+
+          if (topic.resources.length === 0 && rSnap.docs.length > 0) {
+            console.warn(`[debug] "${topic.name}" has ${rSnap.docs.length} raw resource doc(s) but none matched — raw data:`, rSnap.docs.map(d => d.data()));
+          }
+          
         } catch(e) {
           console.warn("Could not load resources for topic:", tDoc.id, e);
+          topic.fetchFailed = true;
         }
         topics.push(topic);
       }
 
-      // Build a clear summary the AI can use
       const lines = [
         `The user has ${topics.length} topics in total.`,
-        `Topic names: ${topics.map(t => `"${t.name}"`).join(", ")}.`,
+        `Topic names: ${topics.map(t => `"${t.name}"${t.subOf ? " (sub-topic)" : ""}`).join(", ")}.`,
         ``,
-        ...topics.map(t =>
-          `Topic "${t.name}" — ${t.resources.length} resources:\n` +
-          (t.resources.length === 0
-            ? "  (empty)"
-            : t.resources.map((r,i) => {
-                if (r.type==="text")  return `  ${i+1}. [text] ${r.content?.slice(0,80)||""}`;
-                if (r.type==="link")  return `  ${i+1}. [link] ${r.title||""} — ${r.url||""}`;
-                if (r.type==="image") return `  ${i+1}. [image] ${r.fileName||r.caption||""} ${r.ocrText?"OCR:"+r.ocrText.slice(0,60):""}`;
-                if (r.type==="file")  return `  ${i+1}. [file] ${r.name||""}`;
-                if (r.type==="audio") return `  ${i+1}. [audio] ${r.name||""}`;
-                if (r.type==="video") return `  ${i+1}. [video] ${r.name||""}`;
-                return `  ${i+1}. [${r.type}] ${r.name||""}`;
-              }).join("\n"))
-        )
+        ...topics.map(t => {
+          const label = `Topic "${t.name}"${t.subOf ? " — this is a SUB-TOPIC nested inside another topic, not the same as a top-level topic with the same name" : ""}`;
+          if (t.fetchFailed) {
+            return `${label} — could not load resource details due to a fetch error. The topic record shows approximately ${t.knownCount} resources; do NOT say this topic is empty, say the count is uncertain instead.`;
+          }
+          return `${label} — ${t.resources.length} resources:\n` +
+            (t.resources.length === 0
+              ? "  (empty)"
+              : t.resources.map((r,i) => {
+                  if (r.type==="text")  return `  ${i+1}. [text] ${r.content?.slice(0,80)||""}`;
+                  if (r.type==="link")  return `  ${i+1}. [link] ${r.title||""} — ${r.url||""}`;
+                  if (r.type==="image") return `  ${i+1}. [image] ${r.fileName||r.caption||""} ${r.ocrText?"OCR:"+r.ocrText.slice(0,60):""}`;
+                  if (r.type==="file")  return `  ${i+1}. [file] ${r.name||""}`;
+                  if (r.type==="audio") return `  ${i+1}. [audio] ${r.name||""}`;
+                  if (r.type==="video") return `  ${i+1}. [video] ${r.name||""}`;
+                  return `  ${i+1}. [${r.type}] ${r.name||""}`;
+                }).join("\n"));
+        })
       ];
 
       const ctx = lines.join("\n").slice(0, 10000);
@@ -1001,7 +1016,7 @@ Rules:
               </div>
             )}
 
-            <div style={{
+           <div className="ai-copyable" style={{
               padding:"11px 14px",borderRadius:18,
               borderBottomRightRadius:m.role==="user"?5:18,
               borderBottomLeftRadius:m.role==="assistant"?5:18,
@@ -1085,7 +1100,7 @@ Rules:
                 {modelInfo.label} · typing…
               </span>
             </div>
-            <div style={{padding:"11px 14px",borderRadius:18,borderBottomLeftRadius:5,
+           <div className="ai-copyable" style={{padding:"11px 14px",borderRadius:18,borderBottomLeftRadius:5,
               background:"var(--glass)",backdropFilter:"blur(16px)",
               border:"1px solid var(--glass-border)",color:"var(--text)",
               fontSize:14,lineHeight:1.6,fontWeight:500,

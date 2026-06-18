@@ -31,17 +31,14 @@
 }
       // Fix #4: Disable Google search / context menu browser interference globally
       document.addEventListener('contextmenu', function(e) {
-        // Only block contextmenu on non-input elements to prevent Google Search
-        if (!['INPUT', 'TEXTAREA'].includes(e.target.tagName)) {
-          e.preventDefault();
-        }
+        if (['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+        if (e.target.closest('.ai-copyable')) return;
+        e.preventDefault();
       }, true);
-      // Disable text selection highlights that trigger Google search on Android
       document.addEventListener('selectstart', function(e) {
-        const tag = e.target.tagName;
-        if (!['INPUT', 'TEXTAREA'].includes(tag)) {
-          e.preventDefault();
-        }
+        if (['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+        if (e.target.closest('.ai-copyable')) return;
+        e.preventDefault();
       }, true);
     </script>
     <style>
