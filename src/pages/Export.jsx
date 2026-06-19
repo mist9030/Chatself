@@ -161,7 +161,7 @@ export default function Export() {
   return (
     <div className="home-page">
       <div className="home-header">
-        <button className="btn-icon" onClick={()=>navigate(-1)}>
+        <button className="btn-icon" onClick={()=>navigate("/", { replace: true })}>
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
         <h1 style={{fontSize:18}}>Export Data</h1>

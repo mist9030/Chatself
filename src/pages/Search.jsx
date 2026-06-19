@@ -108,7 +108,7 @@ export default function Search() {
   return (
     <div className="home-page">
       <div className="home-header">
-        <button className="btn-icon" onClick={()=>navigate(-1)}>
+        <button className="btn-icon" onClick={()=>navigate("/", { replace: true })}>
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
         <h1 style={{fontSize:18}}>Search</h1>
@@ -188,7 +188,7 @@ export default function Search() {
 
         {filtered.map(({res,topic},i)=>(
           <div key={i} className="list-item"
-            onClick={()=>navigate(`/topic/${topic.id}/${encodeURIComponent(topic.name)}/${encodeURIComponent(topic.emoji||"📚")}/${encodeURIComponent(topic.bg||"#E1F5EE")}?scroll=${res.id}`)}>
+            onClick={()=>navigate(`/topic/${topic.id}/${encodeURIComponent(topic.name)}/${encodeURIComponent(topic.emoji||"📚")}/${encodeURIComponent(topic.bg||"#E1F5EE")}?scroll=${res.id}`, { replace: true })}>
             <div style={{width:46,height:46,borderRadius:14,background:TYPE_COLOR[res.type]||"var(--bg3)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:22,flexShrink:0}}>
               {TYPE_ICON[res.type]||"📦"}
             </div>
@@ -207,11 +207,11 @@ export default function Search() {
       </div>
 
       <div className="bottom-nav">
-        <button className="nav-item" onClick={()=>navigate("/")}>
+        <button className="nav-item" onClick={()=>navigate("/", { replace: true })}>
           <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           Topics
         </button>
-        <button className="nav-item" onClick={()=>navigate("/starred")}>
+        <button className="nav-item" onClick={()=>navigate("/starred", { replace: true })}>
           <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
           Starred
         </button>
@@ -219,7 +219,7 @@ export default function Search() {
           <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           Search <div className="nav-dot"/>
         </button>
-        <button className="nav-item" onClick={()=>navigate("/profile")}>
+        <button className="nav-item" onClick={()=>navigate("/profile", { replace: true })}>
           <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
           Profile
         </button>

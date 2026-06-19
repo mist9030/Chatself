@@ -1969,11 +1969,7 @@ export default function Topic() {
     return () => window.removeEventListener("chatself:scrollTo", h);
   }, [scrollToResource]);
 
-  useEffect(() => {
-    const h = e => { if (selMode) { e.preventDefault(); setSelected(new Set()); } };
-    window.addEventListener("popstate", h);
-    return () => window.removeEventListener("popstate", h);
-  }, [selMode]);
+  
 
   const updateMeta = async preview => {
     try {
@@ -2264,7 +2260,7 @@ export default function Topic() {
 
  const handleBack = () => {
   if (selMode) { setSelected(new Set()); return; }
-  navigate("/");
+  navigate("/", { replace: true });
 };
 
   const allTags = [...new Set(resources.flatMap(r=>r.tags||[]))];

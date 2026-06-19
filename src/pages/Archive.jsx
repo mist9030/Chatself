@@ -27,7 +27,7 @@ export default function Archive() {
   return (
     <div className="home-page">
       <div className="home-header">
-        <button className="btn-icon" onClick={()=>navigate(-1)}>
+        <button className="btn-icon" onClick={()=>navigate("/", { replace: true })}>
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
         <h1 style={{fontSize:18}}>Archive</h1>
@@ -44,7 +44,7 @@ export default function Archive() {
             <p style={{fontSize:13,color:"var(--text3)",lineHeight:1.6,maxWidth:240}}>
               Long-press any topic on the home screen, then tap <strong>Archive</strong> to store it here.
             </p>
-            <button onClick={()=>navigate("/")} style={{marginTop:8,padding:"11px 24px",background:"var(--green)",color:"#fff",border:"none",borderRadius:"var(--r-sm)",fontSize:14,fontWeight:700,cursor:"pointer"}}>
+            <button onClick={()=>navigate("/", { replace: true })} style={{marginTop:8,padding:"11px 24px",background:"var(--green)",color:"#fff",border:"none",borderRadius:"var(--r-sm)",fontSize:14,fontWeight:700,cursor:"pointer"}}>
               Go to Topics
             </button>
           </div>
@@ -52,7 +52,7 @@ export default function Archive() {
 
         {!loading && topics.map(t => (
           <div key={t.id} className="topic-item"
-            onClick={()=>navigate(`/topic/${t.id}/${encodeURIComponent(t.name)}/${encodeURIComponent(t.emoji||"📚")}/${encodeURIComponent(t.bg||"#E1F5EE")}`)}>
+            onClick={()=>navigate(`/topic/${t.id}/${encodeURIComponent(t.name)}/${encodeURIComponent(t.emoji||"📚")}/${encodeURIComponent(t.bg||"#E1F5EE")}`,{ replace: true })}>
             <div className="topic-avatar" style={{background:t.bg||"#E1F5EE",opacity:0.7}}>{t.emoji||"📚"}</div>
             <div className="topic-info">
               <div className="topic-name" style={{color:"var(--text3)"}}>{t.name}</div>

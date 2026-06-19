@@ -56,7 +56,7 @@ export default function Profile() {
   return (
     <div className="home-page">
       <div className="home-header">
-        <button className="btn-icon" onClick={()=>navigate(-1)}>
+        <button className="btn-icon" onClick={()=>navigate("/", { replace: true })}>
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
         <h1 style={{fontSize:18}}>Profile</h1>
@@ -147,7 +147,7 @@ export default function Profile() {
               {icon:"💾",bg:"#E8FAF0",label:"Export Data",        sub:"Backup as JSON or Markdown",  path:"/export"},
               {icon:"🤖",bg:"var(--accent-bg)",label:"AI Assistant",   sub:"Ask anything about your content",path:"/ai"},
             ].map((item,i) => (
-              <div key={i} className="settings-row" onClick={()=>navigate(item.path)} style={{cursor:"pointer"}}>
+              <div key={i} className="settings-row" onClick={()=>navigate(item.path, { replace: true })} style={{cursor:"pointer"}}>
                 <div className="settings-icon" style={{background:item.bg}}>{item.icon}</div>
                 <div style={{flex:1}}>
                   <p style={{fontSize:14,fontWeight:600,color:"var(--text)"}}>{item.label}</p>

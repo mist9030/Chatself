@@ -45,7 +45,7 @@ export default function Home({ user, activeTopicId }) {
   useEffect(() => {
     const h = e => {
       if (e.ctrlKey || e.metaKey) {
-        if (e.key === "k") { e.preventDefault(); navigate("/search"); }
+        if (e.key === "k") { e.preventDefault(); navigate("/search", { replace: true }); }
         if (e.key === "n") { e.preventDefault(); setShowNew(true); }
       }
     };

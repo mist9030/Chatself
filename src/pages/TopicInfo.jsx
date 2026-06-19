@@ -64,7 +64,7 @@ export default function TopicInfo() {
 
   const goToTopic = (scrollId) => {
     const url = `/topic/${topicId}/${encodeURIComponent(name)}/${encodeURIComponent(emoji)}/${encodeURIComponent(bg)}`;
-    navigate(scrollId ? `${url}?scroll=${scrollId}` : url);
+    navigate(-1);
   };
 
   // Click resource → navigate to topic and scroll to it

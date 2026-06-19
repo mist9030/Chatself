@@ -32,12 +32,12 @@
       // Fix #4: Disable Google search / context menu browser interference globally
       document.addEventListener('contextmenu', function(e) {
         if (['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
-        if (e.target.closest('.ai-copyable')) return;
+        if (e.target?.closest?.('.ai-copyable')) return;
         e.preventDefault();
       }, true);
       document.addEventListener('selectstart', function(e) {
         if (['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
-        if (e.target.closest('.ai-copyable')) return;
+        if (e.target?.closest?.('.ai-copyable')) return;
         e.preventDefault();
       }, true);
     </script>

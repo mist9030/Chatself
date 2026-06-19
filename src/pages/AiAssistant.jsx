@@ -330,9 +330,11 @@ export default function AiAssistant() {
         };
 
         try {
+          
           const rSnap = await getDocs(
             collection(db, "users", uid, "topics", tDoc.id, "resources")
           );
+          
           for (const rDoc of rSnap.docs) {
             const r = rDoc.data();
             if (!r.type) continue;
@@ -348,7 +350,7 @@ export default function AiAssistant() {
           if (topic.resources.length === 0 && rSnap.docs.length > 0) {
             console.warn(`[debug] "${topic.name}" has ${rSnap.docs.length} raw resource doc(s) but none matched — raw data:`, rSnap.docs.map(d => d.data()));
           }
-          
+
         } catch(e) {
           console.warn("Could not load resources for topic:", tDoc.id, e);
           topic.fetchFailed = true;
@@ -380,7 +382,7 @@ export default function AiAssistant() {
         })
       ];
 
-      const ctx = lines.join("\n").slice(0, 10000);
+      const ctx = lines.join("\n").slice(0, 40000);
       setCtx(ctx);
       return ctx;
     } catch(e) {
@@ -909,7 +911,7 @@ Rules:
       {/* ══ Header ══ */}
       <div className="home-header">
         <div style={{display:"flex",alignItems:"center",gap:2}}>
-          <button className="btn-icon" onClick={()=>navigate(-1)}>
+          <button className="btn-icon" onClick={()=>navigate("/", { replace: true })}>
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
           </button>
           <button className="btn-icon" onClick={()=>setSidebar(true)}>

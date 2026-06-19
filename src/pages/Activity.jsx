@@ -61,7 +61,7 @@ export default function Activity() {
   return (
     <div className="home-page">
       <div className="home-header">
-        <button className="btn-icon" onClick={()=>navigate(-1)}>
+        <button className="btn-icon" onClick={()=>navigate("/", { replace: true })}>
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
         <h1 style={{fontSize:18}}>Recent Activity</h1>
@@ -92,7 +92,7 @@ export default function Activity() {
             <div className="section-label">{date === new Date().toDateString() ? "Today" : date === new Date(Date.now()-86400000).toDateString() ? "Yesterday" : date}</div>
             {group.map(({res,topic},i) => (
               <div key={i} className="list-item"
-                onClick={()=>navigate(`/topic/${topic.id}/${encodeURIComponent(topic.name)}/${encodeURIComponent(topic.emoji||"📚")}/${encodeURIComponent(topic.bg||"#E1F5EE")}?scroll=${res.id}`)}>
+                onClick={()=>navigate(`/topic/${topic.id}/${encodeURIComponent(topic.name)}/${encodeURIComponent(topic.emoji||"📚")}/${encodeURIComponent(topic.bg||"#E1F5EE")}?scroll=${res.id}`, { replace: true })}>
                 <div style={{width:44,height:44,borderRadius:13,background:TYPE_COLOR[res.type]||"var(--bg3)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:20,flexShrink:0}}>
                   {TYPE_ICON[res.type]||"📦"}
                 </div>
