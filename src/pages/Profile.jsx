@@ -20,8 +20,10 @@ export default function Profile() {
       const tSnap = await getDocs(collection(db,"users",uid,"topics"));
       let resources=0,images=0,pdfs=0,links=0,notes=0,videos=0,audio=0;
       let totalSize=0,imageSize=0,pdfSize=0,videoSize=0;
-      for (const tDoc of tSnap.docs) {
-        const rSnap = await getDocs(collection(db,"users",uid,"topics",tDoc.id,"resources"));
+      const perTopicSnaps = await Promise.all(
+        tSnap.docs.map(tDoc => getDocs(collection(db,"users",uid,"topics",tDoc.id,"resources")))
+      );
+      for (const rSnap of perTopicSnaps) {
         for (const rDoc of rSnap.docs) {
           const r = rDoc.data(); resources++;
           const sz = r.fileSize||0;
@@ -147,7 +149,7 @@ export default function Profile() {
               {icon:"💾",bg:"#E8FAF0",label:"Export Data",        sub:"Backup as JSON or Markdown",  path:"/export"},
               {icon:"🤖",bg:"var(--accent-bg)",label:"AI Assistant",   sub:"Ask anything about your content",path:"/ai"},
             ].map((item,i) => (
-              <div key={i} className="settings-row" onClick={()=>navigate(item.path, { replace: true })} style={{cursor:"pointer"}}>
+              <div key={i} className="settings-row" onClick={()=>navigate(item.path)} style={{cursor:"pointer"}}>
                 <div className="settings-icon" style={{background:item.bg}}>{item.icon}</div>
                 <div style={{flex:1}}>
                   <p style={{fontSize:14,fontWeight:600,color:"var(--text)"}}>{item.label}</p>

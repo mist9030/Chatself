@@ -1323,7 +1323,7 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
   const endSwipe = () => {
     clearTimeout(pressTimer.current);
     pressTimer.current = null;
-    if (swipeX < -60) { onDelete([res.id]); }
+    if (swipeX < -90) { onDelete([res.id]); }
     else { setSwipeX(0); setSwiping(false); }
     touchStartX.current = null;
     touchStartY.current = null;
@@ -2064,7 +2064,12 @@ export default function Topic() {
       });
       if (!proceed) return;
     }
-
+const isImageFile = f.type.startsWith("image/");
+    const maxSizeMb = isImageFile ? 10 : 100; // Cloudinary free plan limits: images 10MB, video/raw 100MB
+    if (f.size > maxSizeMb * 1024 * 1024) {
+      showToast(`❌ File too large (max ${maxSizeMb}MB for ${isImageFile ? "images" : "this file type"})`);
+      return;
+    }
     setUploading(true);
     setProgress(10);
     setLabel(total>1?`Uploading ${idx+1}/${total}...`:"Uploading...");
@@ -2121,7 +2126,7 @@ export default function Topic() {
     setLabel(`Uploading ${files.length} files...`);
 
     try {
-      const uploaded = await Promise.all(files.map(async (rawFile) => {
+      const results = await Promise.allSettled(files.map(async (rawFile) => {
         const f = await fixFile(rawFile);
         const isImage = f.type.startsWith("image/");
         const isPdf   = f.type === "application/pdf";
@@ -2142,34 +2147,45 @@ export default function Topic() {
         };
       }));
 
+      const uploaded = results.filter(r => r.status === "fulfilled").map(r => r.value);
+      const failedCount = results.length - uploaded.length;
+
       setProgress(70);
 
-      // Fix #7: Write with same groupId and same timestamp for gallery grouping
-      const groupId = `group_${Date.now()}`;
-      await Promise.all(uploaded.map((u, i) =>
-        addDoc(collection(db,"users",uid,"topics",topicId,"resources"), {
-          type: u.type, fileUrl: u.fileUrl, fileName: u.fileName, fileSize: u.fileSize,
-          caption: i === uploaded.length-1 ? caption : "",
-          groupId,          // Fix #7: group identifier
-          groupCount: uploaded.length,
-          isStarred:false, isPinned:false, tags:[], createdAt:serverTimestamp(),
-        })
-      ));
+      if (uploaded.length > 0) {
+        // Fix #7: Write with same groupId and same timestamp for gallery grouping
+        const groupId = `group_${Date.now()}`;
+        await Promise.all(uploaded.map((u, i) =>
+          addDoc(collection(db,"users",uid,"topics",topicId,"resources"), {
+            type: u.type, fileUrl: u.fileUrl, fileName: u.fileName, fileSize: u.fileSize,
+            caption: i === uploaded.length-1 ? caption : "",
+            groupId,          // Fix #7: group identifier
+            groupCount: uploaded.length,
+            isStarred:false, isPinned:false, tags:[], createdAt:serverTimestamp(),
+          })
+        ));
 
-      setProgress(100);
-      await updateDoc(doc(db,"users",uid,"topics",topicId), {
-        lastPreview: `📎 ${uploaded.length} files`,
-        updatedAt: serverTimestamp(),
-        resourceCount: increment(uploaded.length),
-      });
+        setProgress(100);
+        await updateDoc(doc(db,"users",uid,"topics",topicId), {
+          lastPreview: `📎 ${uploaded.length} files`,
+          updatedAt: serverTimestamp(),
+          resourceCount: increment(uploaded.length),
+        });
 
-      if ("caches" in window) {
-        caches.open("cloudinary-cache").then(c => {
-          uploaded.forEach(u => c.add(u.fileUrl).catch(()=>{}));
-        }).catch(()=>{});
+        if ("caches" in window) {
+          caches.open("cloudinary-cache").then(c => {
+            uploaded.forEach(u => c.add(u.fileUrl).catch(()=>{}));
+          }).catch(()=>{});
+        }
       }
 
-      showToast(`✅ ${uploaded.length} files uploaded!`);
+      if (failedCount === 0) {
+        showToast(`✅ ${uploaded.length} files uploaded!`);
+      } else if (uploaded.length === 0) {
+        showToast(`❌ Upload failed for all ${failedCount} file(s)`);
+      } else {
+        showToast(`⚠️ ${uploaded.length} uploaded, ${failedCount} failed`);
+      }
     } catch(e) {
       showToast("❌ "+(e.message||"Upload failed"));
     }

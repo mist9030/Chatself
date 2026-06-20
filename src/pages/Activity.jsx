@@ -25,16 +25,16 @@ export default function Activity() {
   useEffect(() => {
     (async () => {
       const tSnap = await getDocs(query(collection(db,"users",uid,"topics"), orderBy("updatedAt","desc")));
-      const all = [];
-      for (const tDoc of tSnap.docs) {
-        const topic = { id:tDoc.id, ...tDoc.data() };
+      const topics = tSnap.docs.map(tDoc => ({ id:tDoc.id, ...tDoc.data() }));
+
+      const perTopicResults = await Promise.all(topics.map(async (topic) => {
         const rSnap = await getDocs(
           query(collection(db,"users",uid,"topics",topic.id,"resources"), orderBy("createdAt","desc"), limit(5))
         );
-        for (const rDoc of rSnap.docs) {
-          all.push({ res:{ id:rDoc.id, ...rDoc.data() }, topic });
-        }
-      }
+        return rSnap.docs.map(rDoc => ({ res:{ id:rDoc.id, ...rDoc.data() }, topic }));
+      }));
+
+      const all = perTopicResults.flat();
       // Sort by createdAt desc, take top 50
       all.sort((a,b) => (b.res.createdAt?.toMillis()||0) - (a.res.createdAt?.toMillis()||0));
       setItems(all.slice(0,50));
@@ -61,7 +61,7 @@ export default function Activity() {
   return (
     <div className="home-page">
       <div className="home-header">
-        <button className="btn-icon" onClick={()=>navigate("/", { replace: true })}>
+        <button className="btn-icon" onClick={()=>navigate(-1)}>
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
         <h1 style={{fontSize:18}}>Recent Activity</h1>

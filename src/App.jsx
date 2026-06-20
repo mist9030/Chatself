@@ -77,9 +77,13 @@ function MobileShell({ user }) {
 function AppShell({ user }) {
   const [isPC, setIsPC] = useState(window.innerWidth >= 768);
   useEffect(() => {
-    const h = () => setIsPC(window.innerWidth >= 768);
+    let timeoutId;
+    const h = () => {
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => setIsPC(window.innerWidth >= 768), 250);
+    };
     window.addEventListener("resize", h);
-    return () => window.removeEventListener("resize", h);
+    return () => { window.removeEventListener("resize", h); clearTimeout(timeoutId); };
   }, []);
   return isPC ? <PcShell user={user}/> : <MobileShell user={user}/>;
 }

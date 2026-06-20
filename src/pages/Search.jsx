@@ -25,20 +25,23 @@ export default function Search() {
   const buildIndex = async (forceRefresh = false) => {
     if (cache.current && !forceRefresh) return cache.current;
     const tSnap = await getDocs(query(collection(db,"users",uid,"topics"), orderBy("updatedAt","desc")));
-    const index = [];
-    for (const tDoc of tSnap.docs) {
-      const topic = { id:tDoc.id, ...tDoc.data() };
-      if (topic.isArchived) continue;
+    const activeTopics = tSnap.docs
+      .map(tDoc => ({ id:tDoc.id, ...tDoc.data() }))
+      .filter(topic => !topic.isArchived);
+
+    const perTopicResults = await Promise.all(activeTopics.map(async (topic) => {
       const rSnap = await getDocs(collection(db,"users",uid,"topics",topic.id,"resources"));
-      for (const rDoc of rSnap.docs) {
+      return rSnap.docs.map(rDoc => {
         const res = { id:rDoc.id, ...rDoc.data() };
         const hay = [
           res.content, res.fileName, res.linkTitle, res.linkDomain,
           res.linkDescription, res.ocrText, ...(res.tags||[]),
         ].filter(Boolean).join(" ").toLowerCase();
-        index.push({ res, topic, hay });
-      }
-    }
+        return { res, topic, hay };
+      });
+    }));
+
+    const index = perTopicResults.flat();
     cache.current = index;
     return index;
   };

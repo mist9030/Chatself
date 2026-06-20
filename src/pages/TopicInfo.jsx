@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   collection, onSnapshot, query, orderBy,
-  doc, deleteDoc, getDocs
+  doc, deleteDoc, getDocs, addDoc, serverTimestamp, where
 } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { showToast } from "../lib/toast";
@@ -54,8 +54,17 @@ export default function TopicInfo() {
   };
 
   const handleDelete = async () => {
+    // Delete subtopics (and their resources) first
+    const subSnap = await getDocs(query(collection(db,"users",uid,"topics"), where("parentId","==",topicId)));
+    await Promise.all(subSnap.docs.map(async (subDoc) => {
+      const subResSnap = await getDocs(collection(db,"users",uid,"topics",subDoc.id,"resources"));
+      await Promise.all(subResSnap.docs.map(r => deleteDoc(doc(db,"users",uid,"topics",subDoc.id,"resources",r.id))));
+      await deleteDoc(doc(db,"users",uid,"topics",subDoc.id));
+    }));
+
+    // Delete the topic's own resources, then the topic itself
     const snap = await getDocs(collection(db,"users",uid,"topics",topicId,"resources"));
-    for (const d of snap.docs) await deleteDoc(doc(db,"users",uid,"topics",topicId,"resources",d.id));
+    await Promise.all(snap.docs.map(d => deleteDoc(doc(db,"users",uid,"topics",topicId,"resources",d.id))));
     await deleteDoc(doc(db,"users",uid,"topics",topicId));
     setDel(false);
     showToast("🗑️ Topic deleted");
@@ -164,7 +173,7 @@ export default function TopicInfo() {
 
       {/* Tabs */}
       <div style={{ display:"flex", borderBottom:"1px solid var(--border)", flexShrink:0, overflowX:"auto", background:"var(--bg)" }}>
-        {TABS.filter(t=>counts[t.key]>0||t.key==="all").map(t => (
+        {TABS.filter(t => counts[t.key] > 0 || t.key === "all" || t.key === "folders").map(t => (
           <button key={t.key} className={`info-tab${tab===t.key?" active":""}`} onClick={()=>setTab(t.key)}>
             {t.icon} {t.label}
             {counts[t.key]>0 && (
@@ -220,7 +229,7 @@ export default function TopicInfo() {
             onMouseEnter={e => e.currentTarget.style.background="var(--bg2)"}
             onMouseLeave={e => e.currentTarget.style.background="transparent"}
           >
-            {r.type==="image" && r.fileUrl
+            {r.type==="image" && r.fileUrl && !r.fileUrl.startsWith("blob:")
               ? <img src={r.fileUrl} alt="" style={{ width:46,height:46,borderRadius:14,objectFit:"cover",flexShrink:0,boxShadow:"var(--shadow-xs)" }}/>
               : <div style={{ width:46,height:46,borderRadius:14,background:TYPE_BG[r.type]||"var(--bg3)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:22,flexShrink:0 }}>
                   {TYPE_ICON[r.type]||"📦"}

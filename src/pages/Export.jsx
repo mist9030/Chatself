@@ -16,7 +16,7 @@ export default function Export() {
       const tSnap = await getDocs(query(collection(db,"users",uid,"topics"), orderBy("updatedAt","desc")));
       const data = { exportedAt: new Date().toISOString(), topics: [] };
 
-      for (const tDoc of tSnap.docs) {
+      await Promise.all(tSnap.docs.map(async (tDoc) => {
         const topic = { id:tDoc.id, ...tDoc.data(), createdAt: tDoc.data().createdAt?.toDate?.()?.toISOString(), updatedAt: tDoc.data().updatedAt?.toDate?.()?.toISOString(), resources: [] };
         setProg(`Fetching ${topic.name}...`);
         const rSnap = await getDocs(query(collection(db,"users",uid,"topics",tDoc.id,"resources"), orderBy("createdAt","asc")));
@@ -25,7 +25,7 @@ export default function Export() {
           topic.resources.push(r);
         }
         data.topics.push(topic);
-      }
+      }));
 
       const blob = new Blob([JSON.stringify(data, null, 2)], { type:"application/json" });
       const url  = URL.createObjectURL(blob);
@@ -44,23 +44,24 @@ export default function Export() {
       const tSnap = await getDocs(query(collection(db,"users",uid,"topics"), orderBy("updatedAt","desc")));
       let md = `# Chatself Export\n*Exported: ${new Date().toLocaleString()}*\n\n---\n\n`;
 
-      for (const tDoc of tSnap.docs) {
-        const topic = tDoc.data();
-        md += `## ${topic.emoji||"📚"} ${topic.name}\n\n`;
-        setProg(`Building ${topic.name}...`);
-        const rSnap = await getDocs(query(collection(db,"users",uid,"topics",tDoc.id,"resources"), orderBy("createdAt","asc")));
-        for (const rDoc of rSnap.docs) {
-          const r = rDoc.data();
-          if (r.type==="text") md += `- 📝 ${r.content}\n`;
-          else if (r.type==="link") md += `- 🔗 [${r.linkTitle||r.content}](${r.content})\n`;
-          else if (r.type==="image") md += `- 🖼️ [Image](${r.fileUrl}) — ${r.fileName||""}\n`;
-          else if (r.type==="pdf") md += `- 📕 [${r.fileName}](${r.fileUrl})\n`;
-          else md += `- 📄 [${r.fileName}](${r.fileUrl})\n`;
-          if (r.caption) md += `  > ${r.caption}\n`;
-          if (r.tags?.length) md += `  Tags: ${r.tags.join(", ")}\n`;
-        }
-        md += "\n";
-      }
+      const mdSections = await Promise.all(tSnap.docs.map(async (tDoc) => {
+  const topic = tDoc.data();
+  setProg(`Building ${topic.name}...`);
+  let section = `## ${topic.emoji||"📚"} ${topic.name}\n\n`;
+  const rSnap = await getDocs(query(collection(db,"users",uid,"topics",tDoc.id,"resources"), orderBy("createdAt","asc")));
+  for (const rDoc of rSnap.docs) {
+    const r = rDoc.data();
+    if (r.type==="text") section += `- 📝 ${r.content}\n`;
+    else if (r.type==="link") section += `- 🔗 [${r.linkTitle||r.content}](${r.content})\n`;
+    else if (r.type==="image") section += `- 🖼️ [Image](${r.fileUrl}) — ${r.fileName||""}\n`;
+    else if (r.type==="pdf") section += `- 📕 [${r.fileName}](${r.fileUrl})\n`;
+    else section += `- 📄 [${r.fileName}](${r.fileUrl})\n`;
+    if (r.caption) section += `  > ${r.caption}\n`;
+    if (r.tags?.length) section += `  Tags: ${r.tags.join(", ")}\n`;
+  }
+  return section + "\n";
+}));
+md += mdSections.join("");
 
       const blob = new Blob([md], { type:"text/markdown" });
       const url  = URL.createObjectURL(blob);
@@ -78,24 +79,24 @@ export default function Export() {
     try {
       const tSnap = await getDocs(query(collection(db,"users",uid,"topics"), orderBy("updatedAt","desc")));
       let csv = "Topic,Type,Content/URL,FileName,Tags,Caption,CreatedAt\n";
-      for (const tDoc of tSnap.docs) {
-        const topic = tDoc.data();
-        setProg(`Building ${topic.name}...`);
-        const rSnap = await getDocs(query(collection(db,"users",uid,"topics",tDoc.id,"resources"), orderBy("createdAt","asc")));
-        for (const rDoc of rSnap.docs) {
-          const r = rDoc.data();
-          const row = [
-            `"${topic.name}"`,
-            r.type,
-            `"${(r.content||r.fileUrl||"").replace(/"/g,'""')}"`,
-            `"${(r.fileName||"").replace(/"/g,'""')}"`,
-            `"${(r.tags||[]).join(", ")}"`,
-            `"${(r.caption||"").replace(/"/g,'""')}"`,
-            r.createdAt?.toDate?.()?.toISOString()||"",
-          ].join(",");
-          csv += row + "\n";
-        }
-      }
+      const csvRows = await Promise.all(tSnap.docs.map(async (tDoc) => {
+  const topic = tDoc.data();
+  setProg(`Building ${topic.name}...`);
+  const rSnap = await getDocs(query(collection(db,"users",uid,"topics",tDoc.id,"resources"), orderBy("createdAt","asc")));
+  return rSnap.docs.map(rDoc => {
+    const r = rDoc.data();
+    return [
+      `"${topic.name}"`,
+      r.type,
+      `"${(r.content||r.fileUrl||"").replace(/"/g,'""')}"`,
+      `"${(r.fileName||"").replace(/"/g,'""')}"`,
+      `"${(r.tags||[]).join(", ")}"`,
+      `"${(r.caption||"").replace(/"/g,'""')}"`,
+      r.createdAt?.toDate?.()?.toISOString()||"",
+    ].join(",");
+  }).join("\n") + "\n";
+}));
+csv += csvRows.join("");
       const blob = new Blob([csv], { type:"text/csv" });
       const url  = URL.createObjectURL(blob);
       const a    = document.createElement("a");
@@ -112,23 +113,24 @@ export default function Export() {
     try {
       const tSnap = await getDocs(query(collection(db,"users",uid,"topics"), orderBy("updatedAt","desc")));
       let sections = "";
-      for (const tDoc of tSnap.docs) {
-        const topic = tDoc.data();
-        setProg(`Building ${topic.name}...`);
-        const rSnap = await getDocs(query(collection(db,"users",uid,"topics",tDoc.id,"resources"), orderBy("createdAt","asc")));
-        let rows = "";
-        for (const rDoc of rSnap.docs) {
-          const r = rDoc.data();
-          const date = r.createdAt?.toDate?.()?.toLocaleDateString("en",{month:"short",day:"numeric",year:"numeric"})||"";
-          let content = "";
-          if (r.type==="text") content = `<p>${r.content.replace(/\n/g,"<br>")}</p>`;
-          else if (r.type==="link") content = `<a href="${r.content}" target="_blank">${r.linkTitle||r.content}</a>${r.linkDescription?`<p class="sub">${r.linkDescription}</p>`:""}`;
-          else if (r.type==="image") content = `<img src="${r.fileUrl}" alt="${r.fileName||""}"/>${r.caption?`<p class="sub">${r.caption}</p>`:""}`;
-          else content = `<a href="${r.fileUrl}" target="_blank">📄 ${r.fileName||"File"}</a>`;
-          rows += `<tr><td class="t">${r.type}</td><td>${content}</td><td class="sub">${(r.tags||[]).join(" ")}</td><td class="sub">${date}</td></tr>`;
-        }
-        sections += `<section><h2>${topic.emoji||"📚"} ${topic.name}</h2><table><thead><tr><th>Type</th><th>Content</th><th>Tags</th><th>Date</th></tr></thead><tbody>${rows}</tbody></table></section>`;
-      }
+      const htmlSections = await Promise.all(tSnap.docs.map(async (tDoc) => {
+  const topic = tDoc.data();
+  setProg(`Building ${topic.name}...`);
+  const rSnap = await getDocs(query(collection(db,"users",uid,"topics",tDoc.id,"resources"), orderBy("createdAt","asc")));
+  let rows = "";
+  for (const rDoc of rSnap.docs) {
+    const r = rDoc.data();
+    const date = r.createdAt?.toDate?.()?.toLocaleDateString("en",{month:"short",day:"numeric",year:"numeric"})||"";
+    let content = "";
+    if (r.type==="text") content = `<p>${r.content.replace(/\n/g,"<br>")}</p>`;
+    else if (r.type==="link") content = `<a href="${r.content}" target="_blank">${r.linkTitle||r.content}</a>${r.linkDescription?`<p class="sub">${r.linkDescription}</p>`:""}`;
+    else if (r.type==="image") content = `<img src="${r.fileUrl}" alt="${r.fileName||""}"/>${r.caption?`<p class="sub">${r.caption}</p>`:""}`;
+    else content = `<a href="${r.fileUrl}" target="_blank">📄 ${r.fileName||"File"}</a>`;
+    rows += `<tr><td class="t">${r.type}</td><td>${content}</td><td class="sub">${(r.tags||[]).join(" ")}</td><td class="sub">${date}</td></tr>`;
+  }
+  return `<section><h2>${topic.emoji||"📚"} ${topic.name}</h2><table><thead><tr><th>Type</th><th>Content</th><th>Tags</th><th>Date</th></tr></thead><tbody>${rows}</tbody></table></section>`;
+}));
+sections += htmlSections.join("");
       const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Chatself Export</title><style>
         body{font-family:system-ui,sans-serif;max-width:900px;margin:32px auto;padding:0 20px;color:#1a202c}
         h1{font-size:24px;margin-bottom:4px}h2{font-size:18px;margin:32px 0 12px;padding-bottom:6px;border-bottom:2px solid #e2e8f0}
@@ -161,7 +163,7 @@ export default function Export() {
   return (
     <div className="home-page">
       <div className="home-header">
-        <button className="btn-icon" onClick={()=>navigate("/", { replace: true })}>
+        <button className="btn-icon" onClick={()=>navigate(-1)}>
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
         <h1 style={{fontSize:18}}>Export Data</h1>

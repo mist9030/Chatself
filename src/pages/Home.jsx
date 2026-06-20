@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import { collection, addDoc, onSnapshot, query, orderBy, serverTimestamp, doc, updateDoc, deleteDoc } from "firebase/firestore";
+import { collection, addDoc, onSnapshot, query, orderBy, serverTimestamp, doc, updateDoc, deleteDoc, where } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import TopicItem from "../components/TopicItem";
 import { TopicSkeletonList } from "../components/Skeletons";
@@ -68,10 +68,20 @@ export default function Home({ user, activeTopicId }) {
     showToast("✅ Topic created!");
   };
 
-  const deleteTopic = async (id) => {
+ const deleteTopic = async (id) => {
     const { getDocs } = await import("firebase/firestore");
+
+    // Delete subtopics (and their resources) first
+    const subSnap = await getDocs(query(collection(db,"users",user.uid,"topics"), where("parentId","==",id)));
+    await Promise.all(subSnap.docs.map(async (subDoc) => {
+      const subResSnap = await getDocs(collection(db,"users",user.uid,"topics",subDoc.id,"resources"));
+      await Promise.all(subResSnap.docs.map(r => deleteDoc(doc(db,"users",user.uid,"topics",subDoc.id,"resources",r.id))));
+      await deleteDoc(doc(db,"users",user.uid,"topics",subDoc.id));
+    }));
+
+    // Delete the topic's own resources, then the topic itself
     const snap = await getDocs(collection(db,"users",user.uid,"topics",id,"resources"));
-    for (const d of snap.docs) await deleteDoc(doc(db,"users",user.uid,"topics",id,"resources",d.id));
+    await Promise.all(snap.docs.map(d => deleteDoc(doc(db,"users",user.uid,"topics",id,"resources",d.id))));
     await deleteDoc(doc(db,"users",user.uid,"topics",id));
     setDelModal(null); setMenu(null); showToast("🗑️ Deleted");
   };

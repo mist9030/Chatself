@@ -76,37 +76,7 @@ export default function AiAssistant() {
   const abortRef      = useRef(null);
   const fileInputRef  = useRef(null);
 
-  // ── Clipboard paste — Ctrl+V image support ───────────────────────────────
-  useEffect(() => {
-    const handlePaste = async (e) => {
-      if (loading || attLoading || attachment) return;
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      for (const item of items) {
-        if (item.type.startsWith("image/")) {
-          e.preventDefault();
-          const file = item.getAsFile();
-          if (!file) return;
-          // Rename pasted file with timestamp
-          const named = new File([file], `paste-${Date.now()}.png`, { type: file.type });
-          setAttLoading(true);
-          showToast("📋 Image pasted — loading…");
-          try {
-            const base64     = await fileToBase64(named);
-            const previewUrl = URL.createObjectURL(named);
-            setAttachment({ file:named, type:"image", previewUrl, name:named.name, base64, mimeType:named.type });
-            showToast("✅ Pasted! Add a question and send.");
-          } catch(err) {
-            showToast("❌ Paste failed: " + err.message);
-          }
-          setAttLoading(false);
-          return; // only first image
-        }
-      }
-    };
-    window.addEventListener("paste", handlePaste);
-    return () => window.removeEventListener("paste", handlePaste);
-  }, [loading, attLoading, attachment, apiKey]);
+  
   useEffect(() => {
     if (!uid) return;
     const ref = doc(db, "users", uid, "settings", "ai");
@@ -312,14 +282,13 @@ export default function AiAssistant() {
 
   // ── Load Firestore topic context ──────────────────────────────────────────
   const loadContext = async () => {
-    
+
     try {
       const tSnap = await getDocs(collection(db, "users", uid, "topics"));
-      const topics = [];
+      const activeDocs = tSnap.docs.filter(tDoc => !tDoc.data().isArchived);
 
-      for (const tDoc of tSnap.docs) {
+      const topics = await Promise.all(activeDocs.map(async (tDoc) => {
         const data = tDoc.data();
-        if (data.isArchived) continue;
         const topic = {
           name: data.name || tDoc.id,
           emoji: data.emoji || "",
@@ -330,11 +299,10 @@ export default function AiAssistant() {
         };
 
         try {
-          
           const rSnap = await getDocs(
             collection(db, "users", uid, "topics", tDoc.id, "resources")
           );
-          
+
           for (const rDoc of rSnap.docs) {
             const r = rDoc.data();
             if (!r.type) continue;
@@ -355,8 +323,8 @@ export default function AiAssistant() {
           console.warn("Could not load resources for topic:", tDoc.id, e);
           topic.fetchFailed = true;
         }
-        topics.push(topic);
-      }
+        return topic;
+      }));
 
       const lines = [
         `The user has ${topics.length} topics in total.`,
@@ -699,19 +667,19 @@ Rules:
                 margin:"0 auto 12px"}}>⚡</div>
               <p style={{fontSize:17,fontWeight:800,color:"var(--text)",marginBottom:4}}>Groq API Key</p>
               <p style={{fontSize:12,color:"var(--text3)",lineHeight:1.6}}>
-                বিনামূল্যে · ১৪,৪০০ request/day · সবচেয়ে দ্রুত<br/>
-                Key Firebase-এ save → সব device-এ sync
+                Free · 14,400 requests/day · fastest available<br/>
+                Key saved to Firebase — synced across your devices
               </p>
             </div>
 
             {/* Steps */}
             <div style={{background:"var(--bg3)",borderRadius:14,padding:"12px 14px",marginBottom:12,border:"1px solid var(--border)"}}>
-              <p style={{fontSize:12,fontWeight:800,color:"var(--text)",marginBottom:10}}>Key পাওয়ার নিয়ম (১ মিনিট):</p>
+                            <p style={{fontSize:12,fontWeight:800,color:"var(--text)",marginBottom:10}}>How to get your key (1 minute):</p>
               {[
-                ["1","নিচের লিংকে যাও → Sign up করো"],
-                ["2","\"Create API Key\" বাটনে ক্লিক করো"],
-                ["3","Key copy করো (gsk_ দিয়ে শুরু)"],
-                ["4","নিচে paste করো → Save"],
+                ["1","Open the link below → Sign up (free)"],
+                ["2","Click \"Create API Key\""],
+                ["3","Copy your key (starts with gsk_)"],
+                ["4","Paste it below → Save"],
               ].map(([n,t])=>(
                 <div key={n} style={{display:"flex",gap:10,alignItems:"center",marginBottom:7}}>
                   <div style={{width:22,height:22,borderRadius:"50%",flexShrink:0,
@@ -733,16 +701,14 @@ Rules:
             </a>
 
             <input className="modal-input"
-              placeholder="gsk_... key এখানে paste করো"
-              value={keyInput}
+              placeholder="Paste your gsk_... key here"              value={keyInput}
               onChange={e=>setKeyInput(e.target.value)}
               onKeyDown={e=>e.key==="Enter"&&saveKey()}
               autoFocus={!apiKey}
             />
 
             {/* Model selector */}
-            <p style={{fontSize:12,fontWeight:700,color:"var(--text2)",marginBottom:6}}>Model বেছে নাও:</p>
-            <div style={{display:"flex",flexDirection:"column",gap:5,marginBottom:12}}>
+            <p style={{fontSize:12,fontWeight:700,color:"var(--text2)",marginBottom:6}}>Choose a model:</p>            <div style={{display:"flex",flexDirection:"column",gap:5,marginBottom:12}}>
               {GROQ_MODELS.map(m=>(
                 <div key={m.id}
                   onClick={()=>setModel(m.id)}
@@ -781,10 +747,10 @@ Rules:
             <div style={{background:"rgba(14,165,233,0.05)",borderRadius:10,padding:"10px 12px",
               marginBottom:14,border:"1px solid rgba(14,165,233,0.12)"}}>
               <p style={{fontSize:11,color:"var(--text3)",lineHeight:1.65}}>
-                ✅ বিনামূল্যে — credit card লাগে না<br/>
-                ✅ ১৪,৪০০ request/day — প্রতিদিন auto-reset<br/>
-                ✅ সবচেয়ে দ্রুত — ০.৫ সেকেন্ডে response<br/>
-                ✅ Firebase sync — সব device-এ একই key
+                ✅ Completely free — no credit card required<br/>
+                ✅ 14,400 requests/day — resets automatically<br/>
+                ✅ Fastest free model — under 0.5s response<br/>
+                ✅ Firebase sync — same key on every device
               </p>
             </div>
 

@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { collection, addDoc, onSnapshot, query, orderBy, deleteDoc, doc, serverTimestamp } from "firebase/firestore";
+import { collection, addDoc, onSnapshot, query, orderBy, deleteDoc, doc, serverTimestamp, updateDoc } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { showToast } from "../lib/toast";
 
@@ -42,11 +42,12 @@ export default function Reminder() {
             new Notification("⏰ Chatself Reminder", { body: r.text, icon: "/icon-192.png" });
           }
           showToast(`⏰ ${r.text}`);
+          updateDoc(doc(db, "users", uid, "reminders", r.id), { notified: true }).catch(console.error);
         }
       });
     }, 30000);
     return () => clearInterval(check);
-  }, [reminders]);
+  }, [reminders, uid]);
 
   const requestNotifPerm = async () => {
     if ("Notification" in window && Notification.permission === "default") {
@@ -87,7 +88,7 @@ export default function Reminder() {
   return (
     <div className="home-page">
       <div className="home-header">
-        <button className="btn-icon" onClick={()=>navigate("/", { replace: true })}>
+        <button className="btn-icon" onClick={()=>navigate(-1)}>
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="15 18 9 12 15 6"/></svg>
         </button>
         <h1 style={{fontSize:18}}>Reminders</h1>
