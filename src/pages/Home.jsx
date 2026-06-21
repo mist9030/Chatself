@@ -99,8 +99,8 @@ export default function Home({ user, activeTopicId }) {
     setRenModal(null); showToast("✅ Topic updated");
   };
 
-  const pinned   = topics.filter(t => t.isPinned);
-  const unpinned = topics.filter(t => !t.isPinned);
+  const pinned   = topics.filter(t => t.isPinned && !t.isFavorite);
+  const unpinned = topics.filter(t => !t.isPinned && !t.isFavorite);
   const filt     = arr => arr.filter(t => t.name.toLowerCase().includes(search.toLowerCase()));
 
   return (

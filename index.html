@@ -29,16 +29,15 @@
   document.getElementById("vp").content =
     "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content";
 }
-      // Fix #4: Disable Google search / context menu browser interference globally
+      // Fix #4: Only suppress the native long-press/right-click callout on UI chrome
+      // (buttons, icons, nav) — never on content the user should be able to select/copy.
       document.addEventListener('contextmenu', function(e) {
         if (['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
-        if (e.target?.closest?.('.ai-copyable')) return;
-        e.preventDefault();
+        if (e.target?.closest?.('.no-select')) e.preventDefault();
       }, true);
       document.addEventListener('selectstart', function(e) {
         if (['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
-        if (e.target?.closest?.('.ai-copyable')) return;
-        e.preventDefault();
+        if (e.target?.closest?.('.no-select')) e.preventDefault();
       }, true);
     </script>
     <style>

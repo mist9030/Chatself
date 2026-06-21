@@ -71,8 +71,9 @@ export default function TopicInfo() {
     navigate("/", { replace: true });
   };
 
-  const goToTopic = (scrollId) => {
-    const url = `/topic/${topicId}/${encodeURIComponent(name)}/${encodeURIComponent(emoji)}/${encodeURIComponent(bg)}`;
+  // Intentionally navigate(-1) rather than building a fresh URL — this keeps the
+  // Topic page mounted on PC, which the scroll-to-resource custom event depends on.
+  const goToTopic = () => {
     navigate(-1);
   };
 

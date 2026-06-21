@@ -8,7 +8,7 @@ import useTheme from "../hooks/useTheme";
 export default function Profile() {
   const navigate = useNavigate();
   const user = auth.currentUser;
-  const [stats, setStats] = useState({ topics:0,resources:0,images:0,pdfs:0,links:0,notes:0,videos:0,audio:0,totalSize:0,imageSize:0,pdfSize:0,videoSize:0 });
+  const [stats, setStats] = useState({ topics:0,resources:0,images:0,pdfs:0,links:0,notes:0,videos:0,audio:0,totalSize:0,imageSize:0,pdfSize:0,videoSize:0,audioSize:0 });
   const [loading, setLoading] = useState(true);
   const [showSignOut, setShowSignOut] = useState(false);
   const [avatarErr, setAvatarErr] = useState(false);
@@ -19,7 +19,7 @@ export default function Profile() {
       const uid = user.uid;
       const tSnap = await getDocs(collection(db,"users",uid,"topics"));
       let resources=0,images=0,pdfs=0,links=0,notes=0,videos=0,audio=0;
-      let totalSize=0,imageSize=0,pdfSize=0,videoSize=0;
+      let totalSize=0,imageSize=0,pdfSize=0,videoSize=0,audioSize=0;
       const perTopicSnaps = await Promise.all(
         tSnap.docs.map(tDoc => getDocs(collection(db,"users",uid,"topics",tDoc.id,"resources")))
       );
@@ -33,10 +33,10 @@ export default function Profile() {
           else if (r.type==="link")  links++;
           else if (r.type==="text")  notes++;
           else if (r.type==="video") { videos++; videoSize += sz; }
-          else if (r.type==="audio") audio++;
+          else if (r.type==="audio") { audio++; audioSize += sz; }
         }
       }
-      setStats({ topics:tSnap.size, resources, images, pdfs, links, notes, videos, audio, totalSize, imageSize, pdfSize, videoSize });
+      setStats({ topics:tSnap.size, resources, images, pdfs, links, notes, videos, audio, totalSize, imageSize, pdfSize, videoSize, audioSize });
       setLoading(false);
     })();
   }, [user.uid]);
@@ -115,7 +115,8 @@ export default function Profile() {
                     <div style={{height:8,borderRadius:6,overflow:"hidden",display:"flex",marginBottom:10,gap:1}}>
                       {stats.imageSize>0 && <div style={{flex:stats.imageSize,background:"#3B82F6",borderRadius:"6px 0 0 6px"}}/>}
                       {stats.pdfSize>0   && <div style={{flex:stats.pdfSize,  background:"#F59E0B"}}/>}
-                      {stats.videoSize>0 && <div style={{flex:stats.videoSize, background:"#8B5CF6",borderRadius:"0 6px 6px 0"}}/>}
+                      {stats.videoSize>0 && <div style={{flex:stats.videoSize, background:"#8B5CF6"}}/>}
+                      {stats.audioSize>0 && <div style={{flex:stats.audioSize, background:"#EC4899",borderRadius:"0 6px 6px 0"}}/>}
                     </div>
                   )}
                   {stats.totalSize === 0 && (
@@ -127,6 +128,7 @@ export default function Profile() {
                       {dot:"#3B82F6",label:"Images",  size:stats.imageSize, count:stats.images},
                       {dot:"#F59E0B",label:"Docs/PDFs",size:stats.pdfSize,  count:stats.pdfs},
                       {dot:"#8B5CF6",label:"Videos",  size:stats.videoSize, count:stats.videos},
+                      {dot:"#EC4899",label:"Audio",   size:stats.audioSize, count:stats.audio},
                     ].filter(x=>x.count>0).map(x=>(
                       <div key={x.label} style={{display:"flex",alignItems:"center",gap:5}}>
                         <div style={{width:8,height:8,borderRadius:2,background:x.dot,flexShrink:0}}/>

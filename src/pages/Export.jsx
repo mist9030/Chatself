@@ -4,6 +4,16 @@ import { collection, getDocs, query, orderBy } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { showToast } from "../lib/toast";
 
+function escapeHtml(str) {
+  if (!str) return "";
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
 export default function Export() {
   const navigate = useNavigate();
   const uid = auth.currentUser?.uid;
@@ -122,11 +132,11 @@ csv += csvRows.join("");
     const r = rDoc.data();
     const date = r.createdAt?.toDate?.()?.toLocaleDateString("en",{month:"short",day:"numeric",year:"numeric"})||"";
     let content = "";
-    if (r.type==="text") content = `<p>${r.content.replace(/\n/g,"<br>")}</p>`;
-    else if (r.type==="link") content = `<a href="${r.content}" target="_blank">${r.linkTitle||r.content}</a>${r.linkDescription?`<p class="sub">${r.linkDescription}</p>`:""}`;
-    else if (r.type==="image") content = `<img src="${r.fileUrl}" alt="${r.fileName||""}"/>${r.caption?`<p class="sub">${r.caption}</p>`:""}`;
-    else content = `<a href="${r.fileUrl}" target="_blank">📄 ${r.fileName||"File"}</a>`;
-    rows += `<tr><td class="t">${r.type}</td><td>${content}</td><td class="sub">${(r.tags||[]).join(" ")}</td><td class="sub">${date}</td></tr>`;
+    if (r.type==="text") content = `<p>${escapeHtml(r.content).replace(/\n/g,"<br>")}</p>`;
+    else if (r.type==="link") content = `<a href="${escapeHtml(r.content)}" target="_blank">${escapeHtml(r.linkTitle||r.content)}</a>${r.linkDescription?`<p class="sub">${escapeHtml(r.linkDescription)}</p>`:""}`;
+    else if (r.type==="image") content = `<img src="${escapeHtml(r.fileUrl)}" alt="${escapeHtml(r.fileName||"")}"/>${r.caption?`<p class="sub">${escapeHtml(r.caption)}</p>`:""}`;
+    else content = `<a href="${escapeHtml(r.fileUrl)}" target="_blank">📄 ${escapeHtml(r.fileName||"File")}</a>`;
+    rows += `<tr><td class="t">${escapeHtml(r.type)}</td><td>${content}</td><td class="sub">${escapeHtml((r.tags||[]).join(" "))}</td><td class="sub">${escapeHtml(date)}</td></tr>`;
   }
   return `<section><h2>${topic.emoji||"📚"} ${topic.name}</h2><table><thead><tr><th>Type</th><th>Content</th><th>Tags</th><th>Date</th></tr></thead><tbody>${rows}</tbody></table></section>`;
 }));

@@ -315,6 +315,10 @@ function MultiPreview({ files, quality, onQualityChange, onRemove, onSend, onCan
 }
 
 // ── Audio Player bubble ───────────────────────────────────────────────────────
+// Module-level registry so only one AudioPlayerBubble plays at a time across the whole app.
+let _activeAudioEl = null;
+let _activeAudioStop = null;
+
 // Fix #2/#3: Full audio player with play/pause, duration, progress
 function AudioPlayerBubble({ res }) {
   const audioRef = useRef(null);
@@ -326,8 +330,19 @@ function AudioPlayerBubble({ res }) {
     e.stopPropagation();
     const a = audioRef.current;
     if (!a) return;
-    if (playing) { a.pause(); setPlaying(false); }
-    else { a.play(); setPlaying(true); }
+    if (playing) {
+      a.pause(); setPlaying(false);
+      if (_activeAudioEl === a) { _activeAudioEl = null; _activeAudioStop = null; }
+    } else {
+      // Pause whichever other AudioPlayerBubble is currently playing, if any
+      if (_activeAudioEl && _activeAudioEl !== a) {
+        _activeAudioEl.pause();
+        if (_activeAudioStop) _activeAudioStop();
+      }
+      a.play(); setPlaying(true);
+      _activeAudioEl = a;
+      _activeAudioStop = () => setPlaying(false);
+    }
   };
 
   const fmt = (s) => {
@@ -1258,6 +1273,10 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
   const [editText, setEditText]   = useState("");
   const [tagModal, setTagModal]   = useState(false);
   const [ocrLoading, setOcrLoad] = useState(false);
+  const [cropMode, setCropMode] = useState(false);
+  const [cropRect, setCropRect] = useState(null); // {x1,y1,x2,y2} in screen px, relative to the image element
+  const cropImgElRef = useRef(null);
+  const cropDragRef = useRef(null);
   const [moveModal, setMoveModal] = useState(false);   // Fix #9: Move resource
   const [copyModal, setCopyModal] = useState(false);   // Fix #10: Copy resource
   const [swipeX, setSwipeX]      = useState(0);
@@ -1267,30 +1286,96 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
   const touchStartX = useRef(null);
   const touchStartY = useRef(null);
 
-  const runOCR = async () => {
+  const runOCR = async (imageSource) => {
     setShowMenu(false);
     setOcrLoad(true);
-    showToast("🔍 Extracting text...");
+
+    if (!navigator.onLine) {
+      showToast("❌ OCR needs an internet connection — you appear to be offline");
+      setOcrLoad(false);
+      return;
+    }
+
+    showToast("🔍 Loading OCR engine...");
+    let worker = null;
     try {
-      const { createWorker } = await import("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js");
-      const worker = await createWorker("eng");
-      const { data: { text } } = await worker.recognize(res.fileUrl);
-      await worker.terminate();
+      const tesseractModule = await import("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js");
+      const createWorker = tesseractModule.createWorker || tesseractModule.default?.createWorker;
+      if (typeof createWorker !== "function") {
+        throw new Error("Tesseract.js failed to load correctly from CDN");
+      }
+      worker = await createWorker("eng", 1, {
+        errorHandler: (err) => console.warn("Tesseract worker warning:", err),
+      });
+      showToast("🔍 Extracting text...");
+      const { data: { text } } = await worker.recognize(imageSource || res.fileUrl);
       const extracted = text.trim();
       if (extracted) {
         await navigator.clipboard.writeText(extracted);
-        await updateDoc(doc(db,"users",uid,"topics",topicId,"resources",res.id), {
-          ocrText: extracted.slice(0, 2000),
-        });
-        showToast("✅ Text copied & indexed! " + extracted.slice(0,30) + (extracted.length>30?"...":""));
+        // Only overwrite the resource's saved ocrText when scanning the FULL image,
+        // not for a cropped partial-area scan (which is a one-off lookup).
+        if (!imageSource) {
+          await updateDoc(doc(db,"users",uid,"topics",topicId,"resources",res.id), {
+            ocrText: extracted.slice(0, 2000),
+          });
+        }
+        showToast("✅ Text copied! " + extracted.slice(0,30) + (extracted.length>30?"...":""));
       } else {
-        showToast("⚠️ No text found in image");
+        showToast("⚠️ No text found in selected area");
       }
     } catch(e) {
       console.error("OCR failed:", e);
-      showToast("❌ OCR failed");
+      const msg = String(e?.message || e || "");
+      if (msg.includes("fetch") || msg.includes("Network") || msg.includes("Failed to load")) {
+        showToast("❌ OCR engine failed to load — check your internet connection and try again");
+      } else {
+        showToast("❌ OCR failed — try a clearer image or try again");
+      }
+    } finally {
+      if (worker) { try { await worker.terminate(); } catch {} }
+      setOcrLoad(false);
     }
-    setOcrLoad(false);
+  };
+
+  // Crop the currently previewed image to the dragged rectangle, then run OCR on just that crop
+  const runOCROnCrop = async () => {
+    const imgEl = cropImgElRef.current;
+    if (!imgEl || !cropRect) return;
+    const { x1, y1, x2, y2 } = cropRect;
+    const left   = Math.min(x1, x2);
+    const top    = Math.min(y1, y2);
+    const width  = Math.abs(x2 - x1);
+    const height = Math.abs(y2 - y1);
+    if (width < 10 || height < 10) {
+      showToast("⚠️ Selection too small — drag a bigger box");
+      return;
+    }
+
+    const rect = imgEl.getBoundingClientRect();
+    // Map screen-space drag coordinates to the image's natural pixel resolution
+    const scaleX = imgEl.naturalWidth  / rect.width;
+    const scaleY = imgEl.naturalHeight / rect.height;
+
+    const canvas = document.createElement("canvas");
+    canvas.width  = Math.max(1, Math.round(width  * scaleX));
+    canvas.height = Math.max(1, Math.round(height * scaleY));
+    const ctx = canvas.getContext("2d");
+    try {
+      ctx.drawImage(
+        imgEl,
+        Math.round((left - rect.left) * scaleX),
+        Math.round((top  - rect.top)  * scaleY),
+        canvas.width, canvas.height,
+        0, 0, canvas.width, canvas.height
+      );
+      const croppedDataUrl = canvas.toDataURL("image/png");
+      setCropMode(false);
+      setCropRect(null);
+      await runOCR(croppedDataUrl);
+    } catch (e) {
+      console.error("Crop failed:", e);
+      showToast("❌ Couldn't read that image (CORS) — try Download + re-upload, or scan the full image instead");
+    }
   };
 
   const endPress = () => { clearTimeout(pressTimer.current); pressTimer.current = null; };
@@ -1755,22 +1840,90 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
           style={{ touchAction: "none" }}
         >
           <img
+            ref={cropImgElRef}
             src={(allImages[imgIdx]||res).fileUrl} alt=""
             onClick={e => e.stopPropagation()}
             style={{
               maxWidth: "92%", maxHeight: "82%",
               objectFit: "contain", borderRadius: 6,
-              transform: `scale(${imgScale}) translate(${imgPan.x / imgScale}px, ${imgPan.y / imgScale}px)`,
+              transform: cropMode ? "none" : `scale(${imgScale}) translate(${imgPan.x / imgScale}px, ${imgPan.y / imgScale}px)`,
               transition: imgTouchRef.current.pinchDist ? "none" : "transform 0.2s cubic-bezier(.4,0,.2,1)",
               userSelect: "none", WebkitUserSelect: "none",
-              cursor: imgScale > 1 ? "grab" : "zoom-in",
+              cursor: cropMode ? "crosshair" : (imgScale > 1 ? "grab" : "zoom-in"),
             }}
           />
-          <button className="img-close" onClick={() => { setImgPreview(false); setImgScale(1); setImgPan({ x:0, y:0 }); }}>✕</button>
-          {imgScale > 1 && (
+
+          {/* Crop-mode drag overlay */}
+          {cropMode && (
+            <div
+              style={{ position:"absolute", inset:0, zIndex:5, cursor:"crosshair" }}
+              onMouseDown={e => {
+                e.stopPropagation();
+                const p = { x: e.clientX, y: e.clientY };
+                cropDragRef.current = p;
+                setCropRect({ x1:p.x, y1:p.y, x2:p.x, y2:p.y });
+              }}
+              onMouseMove={e => {
+                if (!cropDragRef.current) return;
+                setCropRect({ x1:cropDragRef.current.x, y1:cropDragRef.current.y, x2:e.clientX, y2:e.clientY });
+              }}
+              onMouseUp={() => { cropDragRef.current = null; }}
+              onTouchStart={e => {
+                e.stopPropagation();
+                const t = e.touches[0];
+                const p = { x: t.clientX, y: t.clientY };
+                cropDragRef.current = p;
+                setCropRect({ x1:p.x, y1:p.y, x2:p.x, y2:p.y });
+              }}
+              onTouchMove={e => {
+                e.preventDefault();
+                if (!cropDragRef.current) return;
+                const t = e.touches[0];
+                setCropRect({ x1:cropDragRef.current.x, y1:cropDragRef.current.y, x2:t.clientX, y2:t.clientY });
+              }}
+              onTouchEnd={() => { cropDragRef.current = null; }}
+            >
+              {cropRect && (
+                <div style={{
+                  position:"absolute",
+                  left: Math.min(cropRect.x1, cropRect.x2),
+                  top: Math.min(cropRect.y1, cropRect.y2),
+                  width: Math.abs(cropRect.x2 - cropRect.x1),
+                  height: Math.abs(cropRect.y2 - cropRect.y1),
+                  border:"2px dashed #fff",
+                  background:"rgba(255,255,255,0.12)",
+                  boxShadow:"0 0 0 2000px rgba(0,0,0,0.45)",
+                  pointerEvents:"none",
+                }}/>
+              )}
+            </div>
+          )}
+
+          {/* Crop-mode action bar */}
+          {cropMode ? (
+            <div style={{ position:"absolute", bottom:16, left:0, right:0, display:"flex", justifyContent:"center", gap:10, zIndex:6 }}>
+              <button onClick={e => { e.stopPropagation(); setCropMode(false); setCropRect(null); }}
+                style={{ padding:"9px 18px", borderRadius:20, border:"1px solid rgba(255,255,255,0.3)", background:"rgba(0,0,0,0.4)", color:"#fff", fontSize:13, fontWeight:600, cursor:"pointer" }}>
+                Cancel
+              </button>
+              <button onClick={e => { e.stopPropagation(); runOCROnCrop(); }} disabled={!cropRect || ocrLoading}
+                style={{ padding:"9px 18px", borderRadius:20, border:"none", background:"var(--green)", color:"#fff", fontSize:13, fontWeight:700, cursor:"pointer", opacity:(!cropRect||ocrLoading)?0.5:1 }}>
+                {ocrLoading ? "Reading…" : "✅ Scan Selection"}
+              </button>
+            </div>
+          ) : (
+            <button className="img-close" onClick={() => { setImgPreview(false); setImgScale(1); setImgPan({ x:0, y:0 }); }}>✕</button>
+          )}
+          {imgScale > 1 && !cropMode && (
             <button onClick={e => { e.stopPropagation(); setImgScale(1); setImgPan({ x:0, y:0 }); }}
               style={{ position:"absolute", top:16, left:16, background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", borderRadius:20, color:"#fff", fontSize:12, fontWeight:700, padding:"5px 13px", cursor:"pointer" }}>
               {imgScale.toFixed(1)}× · Reset
+            </button>
+          )}
+          {!cropMode && (
+            <button onClick={e => { e.stopPropagation(); setCropMode(true); setCropRect(null); setImgScale(1); setImgPan({x:0,y:0}); }}
+              style={{ position:"absolute", top:16, right:16, background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", borderRadius:20, color:"#fff", fontSize:12, fontWeight:700, padding:"5px 13px", cursor:"pointer" }}>
+              ✂️ Select Text Area
             </button>
           )}
           {allImages.length > 1 && (
@@ -1869,6 +2022,57 @@ export default function Topic() {
   const [pinnedModal,  setPinnedModal]= useState(false);
   const [pendingFiles, setPending]    = useState([]);
   const [uploadQuality,setQuality]    = useState("hd");
+  const [isRecording,  setIsRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const mediaRecorderRef = useRef(null);
+  const recordChunksRef  = useRef([]);
+  const recordTimerRef   = useRef(null);
+
+  const startRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/mp4";
+      const recorder = new MediaRecorder(stream, { mimeType });
+      recordChunksRef.current = [];
+      recorder.ondataavailable = (e) => { if (e.data.size > 0) recordChunksRef.current.push(e.data); };
+      recorder.onstop = () => {
+        stream.getTracks().forEach(t => t.stop());
+        clearInterval(recordTimerRef.current);
+        const blob = new Blob(recordChunksRef.current, { type: mimeType });
+        const ext = mimeType === "audio/webm" ? "webm" : "m4a";
+        const file = new File([blob], `voice-note-${Date.now()}.${ext}`, { type: mimeType });
+        setIsRecording(false);
+        setRecordSeconds(0);
+        if (blob.size > 0) handleFiles([file]);
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setIsRecording(true);
+      setRecordSeconds(0);
+      recordTimerRef.current = setInterval(() => setRecordSeconds(s => s + 1), 1000);
+    } catch (e) {
+      showToast("❌ Microphone access denied or unavailable");
+    }
+  };
+
+  const stopRecording = () => {
+    mediaRecorderRef.current?.stop();
+  };
+
+  const cancelRecording = () => {
+    if (mediaRecorderRef.current) {
+      recordChunksRef.current = [];
+      mediaRecorderRef.current.onstop = () => {
+        mediaRecorderRef.current?.stream?.getTracks?.().forEach(t => t.stop());
+      };
+      mediaRecorderRef.current.stop();
+    }
+    clearInterval(recordTimerRef.current);
+    setIsRecording(false);
+    setRecordSeconds(0);
+  };
+
+  const fmtRecordTime = (s) => `${Math.floor(s/60)}:${(s%60).toString().padStart(2,"0")}`;
   const [selectedIds,  setSelected]   = useState(new Set());
   const [bulkDelModal, setBulkDel]   = useState(false);
   const [bulkMoveModal,setBulkMove]  = useState(false);
@@ -2449,6 +2653,14 @@ const isImageFile = f.type.startsWith("image/");
     )}
   </div>
 )}
+      {!selMode && isRecording && (
+        <div style={{ display:"flex", alignItems:"center", gap:10, padding:"10px 14px", background:"var(--red-bg)", borderTop:"1px solid var(--border)" }}>
+          <div style={{ width:10, height:10, borderRadius:"50%", background:"var(--red)", animation:"pulse 1s ease infinite", flexShrink:0 }}/>
+          <span style={{ fontSize:14, fontWeight:700, color:"var(--red)", flex:1 }}>Recording… {fmtRecordTime(recordSeconds)}</span>
+          <button onClick={cancelRecording} style={{ padding:"7px 14px", border:"1px solid var(--border)", borderRadius:10, background:"transparent", color:"var(--text2)", fontSize:13, fontWeight:600, cursor:"pointer" }}>Cancel</button>
+          <button onClick={stopRecording} style={{ padding:"7px 16px", border:"none", borderRadius:10, background:"var(--red)", color:"#fff", fontSize:13, fontWeight:700, cursor:"pointer" }}>Stop & Send</button>
+        </div>
+      )}
       {!selMode && (
         <div className="chat-input-bar" onFocus={() => {
           setTimeout(() => bottomRef.current?.scrollIntoView({ behavior:"smooth", block:"end" }), 350);
@@ -2456,6 +2668,14 @@ const isImageFile = f.type.startsWith("image/");
           <button className="btn-icon" onClick={()=>fileRef.current?.click()} title="Attach file">
             <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
               <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+            </svg>
+          </button>
+          <button className="btn-icon" onClick={startRecording} title="Record voice note" disabled={!text.trim() ? false : true} style={{ display: text.trim() ? "none" : "flex" }}>
+            <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" y1="19" x2="12" y2="23"/>
+              <line x1="8" y1="23" x2="16" y2="23"/>
             </svg>
           </button>
           <div className="chat-input-wrap">
@@ -2485,7 +2705,7 @@ const isImageFile = f.type.startsWith("image/");
           </button>
           {/* Fix #2: Accept audio formats explicitly */}
           <input ref={fileRef} type="file" style={{display:"none"}}
-            accept="image/*,audio/mpeg,audio/mp4,audio/wav,audio/ogg,audio/aac,audio/flac,.mp3,.m4a,.wav,.ogg,.aac,video/*,.pdf,.doc,.docx,.txt,.zip,*/*"
+            accept="image/*,audio/*,video/*,application/pdf,.doc,.docx,.txt,.zip"
             multiple
             onChange={e=>{const f=Array.from(e.target.files||[]);e.target.value="";handleFiles(f);}}
           />
