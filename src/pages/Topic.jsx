@@ -152,7 +152,7 @@ function SelectionBar({ selected, onCopy, onDelete, onShare, onMove, onTag, onCl
 }
 
 // ── PC right-click context menu ───────────────────────────────────────────────
-function PcContextMenu({ x, y, res, onClose, onSelect, onEdit, onStar, onPin, onTag, onMove, onCopy, onCopyText, onCopyImg, onShare, onDownload, onDelete, onOpenLink }) {
+function PcContextMenu({ x, y, res, onClose, onSelect, onEdit, onStar, onPin, onTag, onMove, onCopy, onCopyText, onCopyImg, onShare, onDownload, onDelete, onOpenLink, onCopyCaption }) {
   const ref = useRef(null);
 
   useEffect(() => {
@@ -191,6 +191,7 @@ function PcContextMenu({ x, y, res, onClose, onSelect, onEdit, onStar, onPin, on
       {item("📤", "Share", onShare)}
       {res.fileUrl && item("📥", "Download", onDownload)}
       {res.type === "link" && item("🌐", "Open link", onOpenLink)}
+      {res.caption && item("💬", "Copy caption", onCopyCaption)}
       <div className="pc-context-sep"/>
       {item("🗑️", "Delete", onDelete, true)}
     </div>
@@ -415,7 +416,7 @@ function AudioPlayerBubble({ res }) {
 // Fix #7: Groups same-groupId resources into a single gallery card
 // Fix: Full swipe-to-navigate image viewer
 // ── Group context menu (whole group actions) ──────────────────────────────────
-function GroupContextMenu({ x, y, items, onClose, onSelectAll, onShare, onDownloadAll, onDelete, onMove, onFavorite, isFav }) {
+function GroupContextMenu({ x, y, items, onClose, onSelectAll, onShare, onDownloadAll, onDelete, onMove, onFavorite, isFav, onCopyCaption }) {
   const ref = useRef(null);
   useEffect(() => {
     if (ref.current) {
@@ -444,6 +445,7 @@ function GroupContextMenu({ x, y, items, onClose, onSelectAll, onShare, onDownlo
       {item("📂", "Move to topic", onMove)}
       {item("📤", "Share all", onShare)}
       {item("📥", "Download all", onDownloadAll)}
+      {onCopyCaption && item("💬", "Copy caption", onCopyCaption)}
       <div className="pc-context-sep"/>
       {item("🗑️", `Delete group (${items.length})`, onDelete, true)}
     </div>
@@ -489,7 +491,7 @@ function FileContextMenu({ x, y, file, onClose, onOpen, onDownload, onShare, onC
 }
 
 // ── Group action bottom sheet (mobile long-press on group) ────────────────────
-function GroupActionSheet({ items, onClose, onSelectAll, onShare, onDownloadAll, onDelete, onMove, onFavorite, isFav }) {
+function GroupActionSheet({ items, onClose, onSelectAll, onShare, onDownloadAll, onDelete, onMove, onFavorite, isFav, onCopyCaption }) {
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-sheet" onClick={e => e.stopPropagation()}>
@@ -517,6 +519,11 @@ function GroupActionSheet({ items, onClose, onSelectAll, onShare, onDownloadAll,
           <div className="menu-item" onClick={() => { onDownloadAll(); onClose(); }}>
             <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>📥</div> Download all
           </div>
+          {onCopyCaption && (
+            <div className="menu-item" onClick={() => { onCopyCaption(); onClose(); }}>
+              <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>💬</div> Copy caption
+            </div>
+          )}
           <div className="menu-item menu-danger" onClick={() => { onDelete(); onClose(); }}>
             <div className="menu-item-icon">🗑️</div> Delete group
           </div>
@@ -788,6 +795,10 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
 
   const deleteGroup = () => { onDelete(items.map(r => r.id)); };
 
+  const copyCaption = () => {
+    if (caption) { navigator.clipboard.writeText(caption); showToast("📋 Caption copied!"); }
+  };
+
   const allStarred = items.every(r => r.isStarred);
 
   // ── Image grid ───────────────────────────────────────────────────────────
@@ -1017,6 +1028,7 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
           onShare={shareGroup}
           onDownloadAll={downloadAll}
           onDelete={deleteGroup}
+          onCopyCaption={caption ? copyCaption : undefined}
         />
       )}
 
@@ -1032,6 +1044,7 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
           onShare={shareGroup}
           onDownloadAll={downloadAll}
           onDelete={deleteGroup}
+          onCopyCaption={caption ? copyCaption : undefined}
         />
       )}
 
@@ -1273,10 +1286,11 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
   const [editText, setEditText]   = useState("");
   const [tagModal, setTagModal]   = useState(false);
   const [ocrLoading, setOcrLoad] = useState(false);
-  const [cropMode, setCropMode] = useState(false);
-  const [cropRect, setCropRect] = useState(null); // {x1,y1,x2,y2} in screen px, relative to the image element
+  const [textScanMode, setTextScanMode] = useState(false); // true once OCR words are ready to show as a selectable layer
+  const [textScanLoading, setTextScanLoading] = useState(false);
+  const [scannedWords, setScannedWords] = useState(null); // [{text, x0,y0,x1,y1}] in the ORIGINAL image's pixel space
+  const [scannedImgNaturalSize, setScannedImgNaturalSize] = useState(null); // {w,h} of the image these words belong to
   const cropImgElRef = useRef(null);
-  const cropDragRef = useRef(null);
   const [moveModal, setMoveModal] = useState(false);   // Fix #9: Move resource
   const [copyModal, setCopyModal] = useState(false);   // Fix #10: Copy resource
   const [swipeX, setSwipeX]      = useState(0);
@@ -1286,7 +1300,9 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
   const touchStartX = useRef(null);
   const touchStartY = useRef(null);
 
-  const runOCR = async (imageSource) => {
+  // Full-image OCR that also keeps per-word positions, so we can lay a selectable
+  // text layer over the image afterward (Google-Lens-style select & copy).
+  const runOCR = async () => {
     setShowMenu(false);
     setOcrLoad(true);
 
@@ -1308,20 +1324,16 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
         errorHandler: (err) => console.warn("Tesseract worker warning:", err),
       });
       showToast("🔍 Extracting text...");
-      const { data: { text } } = await worker.recognize(imageSource || res.fileUrl);
-      const extracted = text.trim();
+      const { data } = await worker.recognize(res.fileUrl);
+      const extracted = (data.text || "").trim();
       if (extracted) {
         await navigator.clipboard.writeText(extracted);
-        // Only overwrite the resource's saved ocrText when scanning the FULL image,
-        // not for a cropped partial-area scan (which is a one-off lookup).
-        if (!imageSource) {
-          await updateDoc(doc(db,"users",uid,"topics",topicId,"resources",res.id), {
-            ocrText: extracted.slice(0, 2000),
-          });
-        }
+        await updateDoc(doc(db,"users",uid,"topics",topicId,"resources",res.id), {
+          ocrText: extracted.slice(0, 2000),
+        });
         showToast("✅ Text copied! " + extracted.slice(0,30) + (extracted.length>30?"...":""));
       } else {
-        showToast("⚠️ No text found in selected area");
+        showToast("⚠️ No text found in image");
       }
     } catch(e) {
       console.error("OCR failed:", e);
@@ -1337,44 +1349,62 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
     }
   };
 
-  // Crop the currently previewed image to the dragged rectangle, then run OCR on just that crop
-  const runOCROnCrop = async () => {
-    const imgEl = cropImgElRef.current;
-    if (!imgEl || !cropRect) return;
-    const { x1, y1, x2, y2 } = cropRect;
-    const left   = Math.min(x1, x2);
-    const top    = Math.min(y1, y2);
-    const width  = Math.abs(x2 - x1);
-    const height = Math.abs(y2 - y1);
-    if (width < 10 || height < 10) {
-      showToast("⚠️ Selection too small — drag a bigger box");
+  // Opens the full-screen image preview in "scan & select" mode: runs OCR once,
+  // keeps the word bounding boxes, and overlays invisible-but-selectable <span>s
+  // positioned exactly over each recognized word — so the user can drag-select
+  // text on the image the same way they would select text on a webpage, then
+  // copy it with the normal OS copy action. No image cropping/canvas involved,
+  // so this works regardless of Cloudinary CORS headers.
+  const startTextScan = async () => {
+    setImgPreview(true);
+    setTextScanMode(true);
+    setScannedWords(null);
+    setTextScanLoading(true);
+
+    if (!navigator.onLine) {
+      showToast("❌ Text scan needs an internet connection — you appear to be offline");
+      setTextScanLoading(false);
       return;
     }
 
-    const rect = imgEl.getBoundingClientRect();
-    // Map screen-space drag coordinates to the image's natural pixel resolution
-    const scaleX = imgEl.naturalWidth  / rect.width;
-    const scaleY = imgEl.naturalHeight / rect.height;
-
-    const canvas = document.createElement("canvas");
-    canvas.width  = Math.max(1, Math.round(width  * scaleX));
-    canvas.height = Math.max(1, Math.round(height * scaleY));
-    const ctx = canvas.getContext("2d");
+    let worker = null;
     try {
-      ctx.drawImage(
-        imgEl,
-        Math.round((left - rect.left) * scaleX),
-        Math.round((top  - rect.top)  * scaleY),
-        canvas.width, canvas.height,
-        0, 0, canvas.width, canvas.height
-      );
-      const croppedDataUrl = canvas.toDataURL("image/png");
-      setCropMode(false);
-      setCropRect(null);
-      await runOCR(croppedDataUrl);
-    } catch (e) {
-      console.error("Crop failed:", e);
-      showToast("❌ Couldn't read that image (CORS) — try Download + re-upload, or scan the full image instead");
+      showToast("🔍 Scanning text…");
+      const tesseractModule = await import("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js");
+      const createWorker = tesseractModule.createWorker || tesseractModule.default?.createWorker;
+      if (typeof createWorker !== "function") {
+        throw new Error("Tesseract.js failed to load correctly from CDN");
+      }
+      worker = await createWorker("eng", 1, {
+        errorHandler: (err) => console.warn("Tesseract worker warning:", err),
+      });
+      const targetUrl = (allImages[imgIdx] || res).fileUrl;
+      const { data } = await worker.recognize(targetUrl);
+
+      const words = (data.words || [])
+        .filter(w => w.text && w.text.trim())
+        .map(w => ({ text: w.text, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1 }));
+
+      // We need the original image's pixel dimensions to scale word boxes onto
+      // whatever size the <img> is actually rendered at on screen.
+      const naturalSize = await new Promise(resolve => {
+        const probe = new Image();
+        probe.onload = () => resolve({ w: probe.naturalWidth, h: probe.naturalHeight });
+        probe.onerror = () => resolve(null);
+        probe.src = targetUrl;
+      });
+
+      setScannedWords(words);
+      setScannedImgNaturalSize(naturalSize);
+      if (words.length === 0) showToast("⚠️ No text found in this image");
+      else showToast("✅ Drag over the text to select, then copy");
+    } catch(e) {
+      console.error("Text scan failed:", e);
+      showToast("❌ Couldn't scan this image — try again");
+      setTextScanMode(false);
+    } finally {
+      if (worker) { try { await worker.terminate(); } catch {} }
+      setTextScanLoading(false);
     }
   };
 
@@ -1734,7 +1764,12 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
               )}
               {res.type==="image" && (
                 <div className="menu-item" onClick={runOCR} style={{opacity:ocrLoading?0.5:1}}>
-                  <div className="menu-item-icon">🔍</div> {ocrLoading?"Extracting...":"Extract text (OCR)"}
+                  <div className="menu-item-icon">🔍</div> {ocrLoading?"Extracting...":"Copy all text in image"}
+                </div>
+              )}
+              {res.type==="image" && (
+                <div className="menu-item" onClick={()=>{setShowMenu(false);startTextScan();}}>
+                  <div className="menu-item-icon">🔎</div> Scan & select text
                 </div>
               )}
               <div className="menu-item" onClick={shareResource}>
@@ -1846,84 +1881,111 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
             style={{
               maxWidth: "92%", maxHeight: "82%",
               objectFit: "contain", borderRadius: 6,
-              transform: cropMode ? "none" : `scale(${imgScale}) translate(${imgPan.x / imgScale}px, ${imgPan.y / imgScale}px)`,
+              transform: textScanMode ? "none" : `scale(${imgScale}) translate(${imgPan.x / imgScale}px, ${imgPan.y / imgScale}px)`,
               transition: imgTouchRef.current.pinchDist ? "none" : "transform 0.2s cubic-bezier(.4,0,.2,1)",
               userSelect: "none", WebkitUserSelect: "none",
-              cursor: cropMode ? "crosshair" : (imgScale > 1 ? "grab" : "zoom-in"),
+              cursor: textScanMode ? "text" : (imgScale > 1 ? "grab" : "zoom-in"),
             }}
           />
 
-          {/* Crop-mode drag overlay */}
-          {cropMode && (
+          {/* Selectable text layer — invisible spans positioned exactly over each
+              recognized word, so the browser's native text selection/copy works
+              directly on top of the image. This is what makes it behave like
+              Google Lens's "select text" mode instead of a manual crop tool. */}
+          {textScanMode && (
             <div
-              style={{ position:"absolute", inset:0, zIndex:5, cursor:"crosshair" }}
-              onMouseDown={e => {
-                e.stopPropagation();
-                const p = { x: e.clientX, y: e.clientY };
-                cropDragRef.current = p;
-                setCropRect({ x1:p.x, y1:p.y, x2:p.x, y2:p.y });
+              style={{
+                position:"absolute", inset:0,
+                display:"flex", alignItems:"center", justifyContent:"center",
+                zIndex:5, pointerEvents: textScanLoading ? "none" : "auto",
               }}
-              onMouseMove={e => {
-                if (!cropDragRef.current) return;
-                setCropRect({ x1:cropDragRef.current.x, y1:cropDragRef.current.y, x2:e.clientX, y2:e.clientY });
-              }}
-              onMouseUp={() => { cropDragRef.current = null; }}
-              onTouchStart={e => {
-                e.stopPropagation();
-                const t = e.touches[0];
-                const p = { x: t.clientX, y: t.clientY };
-                cropDragRef.current = p;
-                setCropRect({ x1:p.x, y1:p.y, x2:p.x, y2:p.y });
-              }}
-              onTouchMove={e => {
-                e.preventDefault();
-                if (!cropDragRef.current) return;
-                const t = e.touches[0];
-                setCropRect({ x1:cropDragRef.current.x, y1:cropDragRef.current.y, x2:t.clientX, y2:t.clientY });
-              }}
-              onTouchEnd={() => { cropDragRef.current = null; }}
             >
-              {cropRect && (
-                <div style={{
-                  position:"absolute",
-                  left: Math.min(cropRect.x1, cropRect.x2),
-                  top: Math.min(cropRect.y1, cropRect.y2),
-                  width: Math.abs(cropRect.x2 - cropRect.x1),
-                  height: Math.abs(cropRect.y2 - cropRect.y1),
-                  border:"2px dashed #fff",
-                  background:"rgba(255,255,255,0.12)",
-                  boxShadow:"0 0 0 2000px rgba(0,0,0,0.45)",
-                  pointerEvents:"none",
-                }}/>
+              {textScanLoading && (
+                <div style={{ color:"#fff", fontSize:14, fontWeight:600, background:"rgba(0,0,0,0.5)", padding:"10px 18px", borderRadius:20 }}>
+                  🔍 Scanning…
+                </div>
               )}
+
+              {!textScanLoading && scannedWords && cropImgElRef.current && scannedImgNaturalSize && (() => {
+                const imgEl = cropImgElRef.current;
+                const renderedW = imgEl.clientWidth;
+                const renderedH = imgEl.clientHeight;
+                const scaleX = renderedW / scannedImgNaturalSize.w;
+                const scaleY = renderedH / scannedImgNaturalSize.h;
+                // Small hit-slop so the selectable area is a bit larger than the tight
+                // OCR bounding box — this fixes imprecise double-tap-to-select-word,
+                // since a tap that's a few px off the exact glyph edge still lands
+                // inside the span instead of falling through to the wrapper.
+                const PAD = 3;
+                return (
+                  <div
+                    style={{ position:"relative", width:renderedW, height:renderedH, touchAction:"auto" }}
+                    onClick={e => e.stopPropagation()}
+                  >
+                    {scannedWords.map((w, i) => (
+                      <span
+                        key={i}
+                        style={{
+                          position:"absolute",
+                          left: w.x0 * scaleX - PAD,
+                          top: w.y0 * scaleY - PAD,
+                          width: (w.x1 - w.x0) * scaleX + PAD * 2,
+                          height: (w.y1 - w.y0) * scaleY + PAD * 2,
+                          fontSize: Math.max(8, (w.y1 - w.y0) * scaleY * 0.85),
+                          lineHeight: 1,
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          color: "transparent",
+                          background: "rgba(255,255,0,0.18)",
+                          borderRadius: 2,
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          cursor: "text",
+                          userSelect: "text",
+                          WebkitUserSelect: "text",
+                          touchAction: "auto",
+                        }}
+                      >{w.text}</span>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
-          {/* Crop-mode action bar */}
-          {cropMode ? (
+          {/* Text-scan mode action bar */}
+          {textScanMode ? (
             <div style={{ position:"absolute", bottom:16, left:0, right:0, display:"flex", justifyContent:"center", gap:10, zIndex:6 }}>
-              <button onClick={e => { e.stopPropagation(); setCropMode(false); setCropRect(null); }}
+              <button onClick={e => { e.stopPropagation(); setTextScanMode(false); setScannedWords(null); }}
                 style={{ padding:"9px 18px", borderRadius:20, border:"1px solid rgba(255,255,255,0.3)", background:"rgba(0,0,0,0.4)", color:"#fff", fontSize:13, fontWeight:600, cursor:"pointer" }}>
-                Cancel
+                Done
               </button>
-              <button onClick={e => { e.stopPropagation(); runOCROnCrop(); }} disabled={!cropRect || ocrLoading}
-                style={{ padding:"9px 18px", borderRadius:20, border:"none", background:"var(--green)", color:"#fff", fontSize:13, fontWeight:700, cursor:"pointer", opacity:(!cropRect||ocrLoading)?0.5:1 }}>
-                {ocrLoading ? "Reading…" : "✅ Scan Selection"}
-              </button>
+              {!textScanLoading && scannedWords?.length > 0 && (
+                <button onClick={async e => {
+                    e.stopPropagation();
+                    const all = scannedWords.map(w => w.text).join(" ");
+                    await navigator.clipboard.writeText(all);
+                    showToast("✅ Copied all scanned text!");
+                  }}
+                  style={{ padding:"9px 18px", borderRadius:20, border:"none", background:"var(--green)", color:"#fff", fontSize:13, fontWeight:700, cursor:"pointer" }}>
+                  📋 Copy All
+                </button>
+              )}
             </div>
           ) : (
             <button className="img-close" onClick={() => { setImgPreview(false); setImgScale(1); setImgPan({ x:0, y:0 }); }}>✕</button>
           )}
-          {imgScale > 1 && !cropMode && (
+          {imgScale > 1 && !textScanMode && (
             <button onClick={e => { e.stopPropagation(); setImgScale(1); setImgPan({ x:0, y:0 }); }}
               style={{ position:"absolute", top:16, left:16, background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", borderRadius:20, color:"#fff", fontSize:12, fontWeight:700, padding:"5px 13px", cursor:"pointer" }}>
               {imgScale.toFixed(1)}× · Reset
             </button>
           )}
-          {!cropMode && (
-            <button onClick={e => { e.stopPropagation(); setCropMode(true); setCropRect(null); setImgScale(1); setImgPan({x:0,y:0}); }}
+          {!textScanMode && (
+            <button onClick={e => { e.stopPropagation(); startTextScan(); }}
               style={{ position:"absolute", top:16, right:16, background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", borderRadius:20, color:"#fff", fontSize:12, fontWeight:700, padding:"5px 13px", cursor:"pointer" }}>
-              ✂️ Select Text Area
+              🔎 Select Text
             </button>
           )}
           {allImages.length > 1 && (
@@ -1966,6 +2028,7 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
           onDownload={() => { downloadFile(res.fileUrl, res.fileName||"file"); showToast("⬇️ Opening..."); }}
           onDelete={() => onDelete([res.id])}
           onOpenLink={() => window.open(res.content, "_blank")}
+          onCopyCaption={() => { navigator.clipboard.writeText(res.caption); showToast("📋 Caption copied!"); }}
         />
       )}
 
