@@ -1,26 +1,77 @@
+/**
+ * downloadFile — works for Cloudinary images, videos, PDFs, and raw files.
+ * Strategy:
+ *   1. Images  → fetch as blob (bypasses CORS "download" block) → blob URL anchor
+ *   2. Videos  → Cloudinary fl_attachment transform → anchor click
+ *   3. PDFs    → Cloudinary fl_attachment transform → anchor click
+ *   4. Raw     → fl_attachment → anchor click
+ *   Fallback   → window.open in new tab (worst case, always works)
+ */
 export async function downloadFile(url, fileName) {
   if (!url) return;
+
+  const name = fileName || deriveFileName(url);
+
+  const isCloudinary = url.includes("cloudinary.com");
+  const isImage      = url.includes("/image/upload/");
+  const isVideo      = url.includes("/video/upload/");
+  const isRaw        = url.includes("/raw/upload/");
+
   try {
-    const isImage = url.includes("/image/upload/");
     if (isImage) {
-      const res = await fetch(url);
+      // Fetch blob directly — avoids browser "view in tab" behaviour
+      const res = await fetch(url, { mode: "cors" });
+      if (!res.ok) throw new Error("fetch failed");
       const blob = await res.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = blobUrl; a.download = fileName || "image.jpg";
-      document.body.appendChild(a); a.click();
-      document.body.removeChild(a); URL.revokeObjectURL(blobUrl);
+      triggerAnchor(URL.createObjectURL(blob), name, true);
       return;
     }
-    const downloadUrl = url.includes("/raw/upload/")
-      ? url.replace("/raw/upload/", "/raw/upload/fl_attachment/")
-      : url;
-    const a = document.createElement("a");
-    a.href = downloadUrl; a.download = fileName || "file";
-    a.target = "_blank";
-    document.body.appendChild(a); a.click();
-    document.body.removeChild(a);
-  } catch { window.open(url, "_blank"); }
+
+    if (isVideo && isCloudinary) {
+      // Inject fl_attachment so Cloudinary sends Content-Disposition: attachment
+      const dlUrl = url.replace("/video/upload/", "/video/upload/fl_attachment/");
+      triggerAnchor(dlUrl, name, false);
+      return;
+    }
+
+    if (isRaw && isCloudinary) {
+      const dlUrl = url.replace("/raw/upload/", "/raw/upload/fl_attachment/");
+      triggerAnchor(dlUrl, name, false);
+      return;
+    }
+
+    // Generic: try fetch → blob first (works for same-origin or CORS-enabled)
+    try {
+      const res = await fetch(url, { mode: "cors" });
+      if (!res.ok) throw new Error("cors fetch failed");
+      const blob = await res.blob();
+      triggerAnchor(URL.createObjectURL(blob), name, true);
+    } catch {
+      // Last resort — open in new tab, browser may download depending on type
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  } catch {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}
+
+function triggerAnchor(href, name, isBlobUrl) {
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = name;
+  if (!isBlobUrl) a.target = "_blank";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  if (isBlobUrl) setTimeout(() => URL.revokeObjectURL(href), 10_000);
+}
+
+function deriveFileName(url) {
+  try {
+    const path = new URL(url).pathname;
+    const last = path.split("/").pop();
+    return last && last.includes(".") ? decodeURIComponent(last) : "download";
+  } catch { return "download"; }
 }
 
 export async function copyImageToClipboard(url) {

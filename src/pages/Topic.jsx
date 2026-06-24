@@ -151,6 +151,295 @@ function SelectionBar({ selected, onCopy, onDelete, onShare, onMove, onTag, onCl
   );
 }
 
+// ── Three-dot menu for single ResourceBubble fullscreen viewer ────────────────
+function SingleViewerMenu({ cur, onStartTextScan, onShare, onDownload, onCopyImg, onCopyLink, onSelect, onDelete, onMenuOpenChange }) {
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef(null);
+  const btnRef  = useRef(null);
+
+  const setOpenAndNotify = (val) => {
+    setOpen(val);
+    onMenuOpenChange?.(val);
+  };
+
+  // Use pointerdown in capture phase + stopImmediatePropagation so
+  // the overlay's click/touchend handler never fires on outside-tap.
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e) => {
+      if (menuRef.current?.contains(e.target) || btnRef.current?.contains(e.target)) return;
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      setOpenAndNotify(false);
+    };
+    document.addEventListener("pointerdown", handler, { capture: true });
+    return () => document.removeEventListener("pointerdown", handler, { capture: true });
+  }, [open]);
+
+  const items = [
+    { icon: <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>, label:"Copy image", action:() => { setOpen(false); onCopyImg(); } },
+    { icon: <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>, label:"Copy link", action:() => { setOpen(false); onCopyLink(); } },
+    { icon: <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>, label:"Share", action:() => { setOpen(false); onShare(); } },
+    { icon: <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>, label:"Download", action:async() => { setOpen(false); showToast("⬇️ Downloading…"); try { await downloadFile(cur.fileUrl, cur.fileName||"file"); } catch { window.open(cur.fileUrl,"_blank"); } } },
+    { icon: <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>, label:"Select", action:() => { setOpen(false); onSelect(); } },
+    { icon: <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="12" y1="7" x2="12" y2="17"/></svg>, label:"Scan & select text", action:() => { setOpen(false); onStartTextScan(); } },
+    { icon: <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#ef4444" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>, label:"Delete", labelColor:"#ef4444", action:() => { setOpen(false); onDelete(); } },
+  ];
+  return (
+    <>
+      <button
+        ref={btnRef}
+        onClick={e => { e.stopPropagation(); setOpenAndNotify(o => !o); }}
+        style={{ position:"absolute", top:18, right:18, width:40, height:40, borderRadius:"50%", background:open?"rgba(255,255,255,0.20)":"rgba(255,255,255,0.10)", border:"1px solid rgba(255,255,255,0.14)", color:"#fff", display:"flex", alignItems:"center", justifyContent:"center", cursor:"pointer", backdropFilter:"blur(8px)", zIndex:20, transition:"background 0.15s" }}
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>
+      </button>
+      {open && (
+        <div ref={menuRef}
+          onMouseDown={e => e.stopPropagation()}
+          onClick={e => e.stopPropagation()}
+          style={{ position:"absolute", top:66, right:14, background:"rgba(18,20,28,0.96)", backdropFilter:"blur(20px)", border:"1px solid rgba(255,255,255,0.12)", borderRadius:16, padding:"6px", minWidth:200, boxShadow:"0 8px 40px rgba(0,0,0,0.6)", zIndex:20, animation:"fadeIn 0.12s ease" }}
+        >
+          {items.map((item, i) => (
+            <div key={i} onClick={item.action}
+              style={{ display:"flex", alignItems:"center", gap:12, padding:"10px 13px", cursor:"pointer", borderRadius:11, transition:"background 0.12s", color:item.labelColor||"#fff" }}
+              onMouseEnter={e => e.currentTarget.style.background="rgba(255,255,255,0.08)"}
+              onMouseLeave={e => e.currentTarget.style.background="transparent"}
+            >
+              <span style={{ color:item.labelColor||"rgba(255,255,255,0.85)", flexShrink:0 }}>{item.icon}</span>
+              <span style={{ fontSize:14, fontWeight:500 }}>{item.label}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+// ── Shared Fullscreen Image Viewer (used by GroupBubble + ResourceBubble) ─────
+function GroupImageViewer({
+  viewerImages, previewIdx, zoom, zoomOrigin, swiping, swipeDelta,
+  onClose, goPrev, goNext, setPreviewIdx, setZoom,
+  onTouchStart, onTouchMove, onTouchEnd, onWheel, onDoubleTap,
+  onShare, onDownload, onDelete, onSelectFile, onCopy,
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [ocrBusy, setOcrBusy]  = useState(false);
+  const overlayRef  = useRef(null);
+  const menuRef     = useRef(null);
+  const menuBtnRef  = useRef(null);
+  const cur = viewerImages[previewIdx];
+
+  // Close menu on outside click/touch WITHOUT closing the overlay itself
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handler = (e) => {
+      if (menuRef.current?.contains(e.target) || menuBtnRef.current?.contains(e.target)) return;
+      e.stopPropagation();
+      e.stopImmediatePropagation(); // fully block overlay onClick/onTouchEnd
+      setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", handler, { capture: true });
+    return () => document.removeEventListener("pointerdown", handler, { capture: true });
+  }, [menuOpen]);
+
+  // Fix: React onTouchMove is passive by default — can't call preventDefault().
+  // Attach non-passive listeners imperatively so swipe/pinch can block scroll.
+  useEffect(() => {
+    const el = overlayRef.current;
+    if (!el) return;
+    const opts = { passive: false };
+    el.addEventListener("touchmove", onTouchMove, opts);
+    el.addEventListener("touchstart", onTouchStart, opts);
+    el.addEventListener("wheel", onWheel, opts);
+    return () => {
+      el.removeEventListener("touchmove", onTouchMove, opts);
+      el.removeEventListener("touchstart", onTouchStart, opts);
+      el.removeEventListener("wheel", onWheel, opts);
+    };
+  }, [onTouchMove, onTouchStart, onWheel]);
+
+  const BtnSvg = ({ d, vb="0 0 24 24" }) => (
+    <svg viewBox={vb} width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d={d}/>
+    </svg>
+  );
+
+  const runViewerOCR = async () => {
+    setMenuOpen(false);
+    setOcrBusy(true);
+    showToast("🔍 Extracting text…");
+    try {
+      const m = await import("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js");
+      const createWorker = m.createWorker || m.default?.createWorker;
+      const w = await createWorker("eng", 1, { errorHandler: () => {} });
+      const { data } = await w.recognize(cur.fileUrl);
+      await w.terminate();
+      const txt = (data.text || "").trim();
+      if (txt) { await navigator.clipboard.writeText(txt); showToast("✅ Text copied! " + txt.slice(0,30) + (txt.length>30?"…":"")); }
+      else showToast("⚠️ No text found in image");
+    } catch { showToast("❌ OCR failed — try a clearer image"); }
+    setOcrBusy(false);
+  };
+
+  const menuItems = [
+    {
+      icon: <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>,
+      label: "Copy image", action: async () => { setMenuOpen(false); const ok = await copyImageToClipboard(cur.fileUrl); showToast(ok ? "✅ Image copied!" : "🔗 URL copied"); }
+    },
+    {
+      icon: <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>,
+      label: "Copy link", action: () => { setMenuOpen(false); navigator.clipboard.writeText(cur.fileUrl); showToast("🔗 Link copied!"); }
+    },
+    {
+      icon: <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>,
+      label: "Share", action: () => { setMenuOpen(false); onShare(cur); }
+    },
+    {
+      icon: <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>,
+      label: "Download", action: async () => { setMenuOpen(false); showToast("⬇️ Downloading…"); try { await downloadFile(cur.fileUrl, cur.fileName||"image.jpg"); } catch { window.open(cur.fileUrl,"_blank"); } }
+    },
+    {
+      icon: <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>,
+      label: "Select", action: () => { setMenuOpen(false); onSelectFile && onSelectFile(cur); onClose(); }
+    },
+    {
+      icon: ocrBusy
+        ? <div style={{ width:17, height:17, borderRadius:"50%", border:"2px solid rgba(255,255,255,0.3)", borderTopColor:"#fff", animation:"spin 0.7s linear infinite" }}/>
+        : <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="12" y1="7" x2="12" y2="17"/></svg>,
+      label: ocrBusy ? "Extracting…" : "Extract text (OCR)", action: ocrBusy ? undefined : runViewerOCR
+    },
+    {
+      icon: <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#ef4444" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>,
+      label: "Delete", labelColor:"#ef4444", action: () => { setMenuOpen(false); onDelete(cur); onClose(); }
+    },
+  ];
+
+  return (
+    <div
+      ref={overlayRef}
+      id="img-overlay-active"
+      className="img-overlay"
+      onClick={e => {
+        // If three-dot menu is open, close it instead of closing the viewer
+        if (menuOpen) { setMenuOpen(false); return; }
+        if (zoom <= 1) onClose();
+      }}
+      onTouchEnd={onTouchEnd}
+      style={{ flexDirection:"column", justifyContent:"center" }}
+    >
+      {/* Image */}
+      <div style={{ position:"relative", display:"flex", alignItems:"center", justifyContent:"center", width:"100%", height:"100%", overflow:"hidden" }}>
+        <img
+          src={cur.fileUrl} alt=""
+          onClick={onDoubleTap}
+          style={{
+            maxWidth:"92%", maxHeight:"82%", objectFit:"contain", borderRadius:8,
+            transform: zoom > 1 ? `scale(${zoom})` : `translateX(${swiping ? swipeDelta : 0}px)`,
+            transformOrigin: zoom > 1 ? `${zoomOrigin.x}% ${zoomOrigin.y}%` : "center center",
+            transition: (swiping||zoom>1) ? "none" : "transform 0.22s cubic-bezier(.4,0,.2,1)",
+            userSelect:"none", WebkitUserSelect:"none",
+            cursor: zoom > 1 ? "zoom-out" : "zoom-in",
+          }}
+        />
+        {viewerImages.length > 1 && (
+          <button onClick={goPrev} style={{ position:"absolute", left:12, top:"50%", transform:"translateY(-50%)", width:38, height:38, borderRadius:"50%", background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", color:"#fff", fontSize:18, cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", backdropFilter:"blur(8px)" }}>‹</button>
+        )}
+        {viewerImages.length > 1 && (
+          <button onClick={goNext} style={{ position:"absolute", right:12, top:"50%", transform:"translateY(-50%)", width:38, height:38, borderRadius:"50%", background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", color:"#fff", fontSize:18, cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", backdropFilter:"blur(8px)" }}>›</button>
+        )}
+      </div>
+
+      {/* Top bar: close + three-dot */}
+      <button className="img-close" onClick={onClose} style={{ left:18, right:"auto" }}>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+
+      {/* Three-dot button */}
+      <button
+        ref={menuBtnRef}
+        onClick={e => { e.stopPropagation(); setMenuOpen(o => !o); }}
+        style={{ position:"absolute", top:18, right:18, width:40, height:40, borderRadius:"50%", background:menuOpen?"rgba(255,255,255,0.20)":"rgba(255,255,255,0.10)", border:"1px solid rgba(255,255,255,0.14)", color:"#fff", display:"flex", alignItems:"center", justifyContent:"center", cursor:"pointer", backdropFilter:"blur(8px)", transition:"background 0.15s" }}
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>
+      </button>
+
+      {/* Three-dot dropdown menu */}
+      {menuOpen && (
+        <div
+          ref={menuRef}
+          onMouseDown={e => e.stopPropagation()}
+          onClick={e => e.stopPropagation()}
+          style={{
+            position:"absolute", top:66, right:14,
+            background:"rgba(18,20,28,0.96)", backdropFilter:"blur(20px)",
+            border:"1px solid rgba(255,255,255,0.12)", borderRadius:16,
+            padding:"6px", minWidth:200,
+            boxShadow:"0 8px 40px rgba(0,0,0,0.6)",
+            zIndex:10, animation:"fadeIn 0.12s ease",
+          }}
+        >
+          {menuItems.map((item, i) => (
+            <div key={i}
+              onClick={item.action}
+              style={{
+                display:"flex", alignItems:"center", gap:12,
+                padding:"10px 13px", cursor: item.action ? "pointer" : "default",
+                borderRadius:11, transition:"background 0.12s",
+                color: item.labelColor || "#fff",
+                opacity: item.action ? 1 : 0.5,
+              }}
+              onMouseEnter={e => { if(item.action) e.currentTarget.style.background="rgba(255,255,255,0.08)"; }}
+              onMouseLeave={e => e.currentTarget.style.background="transparent"}
+            >
+              <span style={{ color: item.labelColor || "rgba(255,255,255,0.85)", flexShrink:0 }}>{item.icon}</span>
+              <span style={{ fontSize:14, fontWeight:500 }}>{item.label}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Zoom reset */}
+      {zoom > 1 && (
+        <button onClick={e => { e.stopPropagation(); setZoom(1); }}
+          style={{ position:"absolute", top:70, left:16, background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", borderRadius:20, color:"#fff", fontSize:12, fontWeight:700, padding:"5px 13px", cursor:"pointer", backdropFilter:"blur(8px)" }}>
+          {zoom.toFixed(1)}× · Reset
+        </button>
+      )}
+
+      {/* Dot indicators */}
+      {viewerImages.length > 1 && (
+        <div style={{ display:"flex", gap:6, justifyContent:"center", position:"absolute", bottom:88, left:0, right:0 }}>
+          {viewerImages.map((_, i) => (
+            <div key={i} onClick={e => { e.stopPropagation(); setPreviewIdx(i); }}
+              style={{ width:i===previewIdx?20:7, height:7, borderRadius:4, cursor:"pointer",
+                background:i===previewIdx?"#fff":"rgba(255,255,255,0.38)",
+                transition:"all 0.22s cubic-bezier(.4,0,.2,1)" }}/>
+          ))}
+        </div>
+      )}
+
+      {/* File name + counter */}
+      <div style={{ position:"absolute", bottom:88, left:0, right:0, textAlign:"center", color:"rgba(255,255,255,0.75)", fontSize:12, fontWeight:600, pointerEvents:"none" }}>
+        {cur?.fileName || ""}
+        {viewerImages.length > 1 && <span style={{ marginLeft:8, opacity:0.6 }}>{previewIdx+1} / {viewerImages.length}</span>}
+      </div>
+
+      {/* Bottom action bar */}
+      <div style={{ position:"absolute", bottom:20, left:0, right:0, display:"flex", justifyContent:"center", gap:10 }}>
+        <button className="img-dl" onClick={e => { e.stopPropagation(); onShare(cur); }} style={{ display:"flex", alignItems:"center", gap:7 }}>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          Share
+        </button>
+        <button className="img-dl" onClick={async e => { e.stopPropagation(); showToast("⬇️ Downloading…"); try { await downloadFile(cur.fileUrl, cur.fileName||"image.jpg"); } catch { window.open(cur.fileUrl,"_blank"); } }} style={{ display:"flex", alignItems:"center", gap:7 }}>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ── PC right-click context menu ───────────────────────────────────────────────
 function PcContextMenu({ x, y, res, onClose, onSelect, onEdit, onStar, onPin, onTag, onMove, onCopy, onCopyText, onCopyImg, onShare, onDownload, onDelete, onOpenLink, onCopyCaption }) {
   const ref = useRef(null);
@@ -162,38 +451,63 @@ function PcContextMenu({ x, y, res, onClose, onSelect, onEdit, onStar, onPin, on
       if (x + rect.width > vw)  ref.current.style.left = (vw - rect.width - 8) + "px";
       if (y + rect.height > vh) ref.current.style.top  = (vh - rect.height - 8) + "px";
     }
-    // Fix #4/#6: Use mousedown, not contextmenu, to close
     const close = (e) => { if (!ref.current?.contains(e.target)) onClose(); };
     document.addEventListener("mousedown", close, { once: true });
     return () => document.removeEventListener("mousedown", close);
   }, [onClose]);
 
-  const item = (icon, label, action, danger = false) => (
-    <div className={`pc-context-item${danger ? " danger" : ""}`} onMouseDown={e => { e.preventDefault(); e.stopPropagation(); action(); onClose(); }}>
-      <span style={{ fontSize: 14, width: 18, textAlign: "center" }}>{icon}</span> {label}
+  const Ico = ({ path, path2, circle, polyline, rect, line, stroke }) => (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none"
+      stroke={stroke||"currentColor"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      {path  && <path d={path}/>}
+      {path2 && <path d={path2}/>}
+      {circle && <circle cx={circle[0]} cy={circle[1]} r={circle[2]}/>}
+      {polyline && <polyline points={polyline}/>}
+      {rect && <rect x={rect[0]} y={rect[1]} width={rect[2]} height={rect[3]} rx={rect[4]||0}/>}
+      {line && <line x1={line[0]} y1={line[1]} x2={line[2]} y2={line[3]}/>}
+    </svg>
+  );
+
+  const item = (icon, label, action, danger=false, disabled=false) => (
+    <div
+      className={`pc-ctx-row${danger?" pc-ctx-danger":""}${disabled?" pc-ctx-disabled":""}`}
+      onMouseDown={disabled ? undefined : e => { e.preventDefault(); e.stopPropagation(); action(); onClose(); }}
+    >
+      <span className="pc-ctx-icon">{icon}</span>
+      <span className="pc-ctx-label">{label}</span>
     </div>
   );
 
+  const sep = () => <div className="pc-ctx-sep"/>;
+
   return (
-    <div ref={ref} className="pc-context-menu" style={{ left: x, top: y }} onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}>
-      {item("☑️", "Select", onSelect)}
-      {(res.type === "text" || res.type === "link") && item("✏️", "Edit", onEdit)}
-      <div className="pc-context-sep"/>
-      {item("📂", "Move to topic", onMove)}
-      {item("🗂️", "Copy to topic", onCopy)}
-      {item("🏷️", "Add tag", onTag)}
-      {item(res.isStarred ? "💔" : "⭐", res.isStarred ? "Remove star" : "Star this", onStar)}
-      {item("📌", res.isPinned ? "Unpin" : "Pin to top", onPin)}
-      <div className="pc-context-sep"/>
-      {res.type === "text" && item("📋", "Copy text", onCopyText)}
-{res.type === "link" && item("🔗", "Copy link", onCopyText)}
-      {res.type === "image" && item("📋", "Copy image", onCopyImg)}
-      {item("📤", "Share", onShare)}
-      {res.fileUrl && item("📥", "Download", onDownload)}
-      {res.type === "link" && item("🌐", "Open link", onOpenLink)}
-      {res.caption && item("💬", "Copy caption", onCopyCaption)}
-      <div className="pc-context-sep"/>
-      {item("🗑️", "Delete", onDelete, true)}
+    <div ref={ref} className="pc-ctx-menu" style={{ left:x, top:y }} onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}>
+      {item(<Ico polyline="9 11 12 14 22 4" path="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>, "Select", onSelect)}
+      {(res.type==="text"||res.type==="link") && item(<Ico path="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" path2="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>, "Edit", onEdit)}
+      {sep()}
+      {item(<Ico path="M5 19a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v1" path2="M12 12v6m3-3H9"/>, "Move to topic", onMove)}
+      {item(<Ico rect={[9,9,13,13,2]} path="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>, "Copy to topic", onCopy)}
+      {item(<Ico path="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" line={[7,7,7.01,7]}/>, "Add tag", onTag)}
+      {item(
+        res.isStarred
+          ? <svg viewBox="0 0 24 24" width="15" height="15" fill="#f59e0b" stroke="#f59e0b" strokeWidth="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          : <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>,
+        res.isStarred ? "Unstar" : "Star", onStar
+      )}
+      {item(
+        <svg viewBox="0 0 24 24" width="15" height="15" fill={res.isPinned?"var(--green)":"none"} stroke={res.isPinned?"var(--green)":"currentColor"} strokeWidth="2" strokeLinecap="round"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17z"/></svg>,
+        res.isPinned ? "Unpin" : "Pin to top", onPin
+      )}
+      {sep()}
+      {res.type==="text" && item(<Ico rect={[9,9,13,13,2]} path="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>, "Copy text", onCopyText)}
+      {res.type==="link" && item(<Ico path="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" path2="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>, "Copy link", onCopyText)}
+      {res.type==="image" && item(<Ico rect={[9,9,13,13,2]} path="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>, "Copy image", onCopyImg)}
+      {res.caption && item(<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>, "Copy caption", onCopyCaption)}
+      {item(<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>, "Share", onShare)}
+      {res.fileUrl && item(<Ico path="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" polyline="7 10 12 15 17 10" line={[12,15,12,3]}/>, "Download", onDownload)}
+      {res.type==="link" && item(<Ico path="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" polyline="15 3 21 3 21 9" line={[10,14,21,3]}/>, "Open link", onOpenLink)}
+      {sep()}
+      {item(<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>, "Delete", onDelete, true)}
     </div>
   );
 }
@@ -492,42 +806,38 @@ function FileContextMenu({ x, y, file, onClose, onOpen, onDownload, onShare, onC
 
 // ── Group action bottom sheet (mobile long-press on group) ────────────────────
 function GroupActionSheet({ items, onClose, onSelectAll, onShare, onDownloadAll, onDelete, onMove, onFavorite, isFav, onCopyCaption }) {
+  const Row = ({ icon, label, onClick, danger }) => (
+    <div className={`as-row${danger?" as-row-danger":""}`} onClick={() => { onClick(); onClose(); }}>
+      <span className="as-icon">{icon}</span>
+      <span className="as-label">{label}</span>
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
+    </div>
+  );
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-sheet" onClick={e => e.stopPropagation()}>
+      <div className="modal-sheet as-sheet" onClick={e => e.stopPropagation()}>
         <div className="modal-handle"/>
-        <div style={{ display:"flex", alignItems:"center", gap:12, padding:"0 4px 14px", borderBottom:"1px solid var(--border)", marginBottom:8 }}>
-          <div style={{ width:46, height:46, borderRadius:16, background:"var(--bg3)", display:"flex", alignItems:"center", justifyContent:"center", fontSize:24 }}>📎</div>
+        <div className="as-header">
+          <div className="as-header-icon" style={{background:"var(--bg3)"}}>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="var(--text2)" strokeWidth="1.8" strokeLinecap="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          </div>
           <div>
-            <p style={{ fontSize:16, fontWeight:700, color:"var(--text)" }}>{items.length} files</p>
-            <p style={{ fontSize:12, color:"var(--text3)" }}>Group · tap an action below</p>
+            <p className="as-header-title">{items.length} files</p>
+            <p className="as-header-sub">Group · choose an action</p>
           </div>
         </div>
-        <div className="menu-list">
-          <div className="menu-item" onClick={() => { onSelectAll(); onClose(); }}>
-            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>☑️</div> Select all files
-          </div>
-          <div className="menu-item" onClick={() => { onFavorite(); onClose(); }}>
-            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>{isFav ? "💔" : "⭐"}</div> {isFav ? "Remove favorites" : "Favorite all"}
-          </div>
-          <div className="menu-item" onClick={() => { onMove(); onClose(); }}>
-            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>📂</div> Move to topic
-          </div>
-          <div className="menu-item" onClick={() => { onShare(); onClose(); }}>
-            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>📤</div> Share all
-          </div>
-          <div className="menu-item" onClick={() => { onDownloadAll(); onClose(); }}>
-            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>📥</div> Download all
-          </div>
+        <div className="as-list">
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>} label="Select all files" onClick={onSelectAll}/>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill={isFav?"#f59e0b":"none"} stroke={isFav?"#f59e0b":"currentColor"} strokeWidth="2" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>} label={isFav?"Remove favorites":"Add to favorites"} onClick={onFavorite}/>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 19a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v1"/><path d="M12 12v6m3-3H9"/></svg>} label="Move to topic" onClick={onMove}/>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>} label="Share all" onClick={onShare}/>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>} label="Download all" onClick={onDownloadAll}/>
           {onCopyCaption && (
-            <div className="menu-item" onClick={() => { onCopyCaption(); onClose(); }}>
-              <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>💬</div> Copy caption
-            </div>
+            <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>} label="Copy caption" onClick={onCopyCaption}/>
           )}
-          <div className="menu-item menu-danger" onClick={() => { onDelete(); onClose(); }}>
-            <div className="menu-item-icon">🗑️</div> Delete group
-          </div>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>} label="Delete group" onClick={onDelete} danger/>
         </div>
+        <button className="as-cancel" onClick={onClose}>Cancel</button>
       </div>
     </div>
   );
@@ -536,7 +846,34 @@ function GroupActionSheet({ items, onClose, onSelectAll, onShare, onDownloadAll,
 // ── Single-file action sheet (mobile long-press on one file inside group) ─────
 function FileActionSheet({ file, onClose, onOpen, onDownload, onShare, onCopy, onRename, onMove, onFavorite, onDelete, isFav }) {
   const [renaming, setRenaming] = useState(false);
-  const [newName, setNewName] = useState(file.fileName || "");
+  const [newName,  setNewName]  = useState(file.fileName || "");
+
+  const TypeIcon = () => {
+    const map = { image:["var(--green-bg)","#22c55e"], pdf:["var(--red-bg)","#ef4444"], audio:["var(--purple-bg)","#a855f7"], video:["#1e293b","#60a5fa"] };
+    const [bg, stroke] = map[file.type] || ["var(--bg3)","var(--text2)"];
+    const paths = {
+      image: <><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></>,
+      pdf:   <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></>,
+      audio: <><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></>,
+      video: <><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></>,
+    };
+    return (
+      <div style={{width:46,height:46,borderRadius:14,background:bg,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke={stroke} strokeWidth="1.8" strokeLinecap="round">
+          {paths[file.type] || <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>}
+        </svg>
+      </div>
+    );
+  };
+
+  const Row = ({ icon, label, onClick, danger, disabled }) => (
+    <div className={`as-row${danger?" as-row-danger":""}${disabled?" as-row-disabled":""}`}
+      onClick={disabled ? undefined : () => { onClick(); onClose(); }}>
+      <span className="as-icon">{icon}</span>
+      <span className="as-label">{label}</span>
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
+    </div>
+  );
 
   if (renaming) return (
     <div className="modal-overlay" onClick={onClose}>
@@ -544,7 +881,7 @@ function FileActionSheet({ file, onClose, onOpen, onDownload, onShare, onCopy, o
         <div className="modal-handle"/>
         <div className="modal-title">Rename File</div>
         <input className="modal-input" value={newName} onChange={e => setNewName(e.target.value)}
-          onKeyDown={e => { if (e.key === "Enter") { onRename(newName); onClose(); } }} autoFocus/>
+          onKeyDown={e => { if (e.key==="Enter") { onRename(newName); onClose(); } }} autoFocus/>
         <div className="modal-actions">
           <button className="btn-cancel" onClick={() => setRenaming(false)}>Back</button>
           <button className="btn-create" disabled={!newName.trim()} onClick={() => { onRename(newName); onClose(); }}>Save</button>
@@ -555,47 +892,29 @@ function FileActionSheet({ file, onClose, onOpen, onDownload, onShare, onCopy, o
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-sheet" onClick={e => e.stopPropagation()}>
+      <div className="modal-sheet as-sheet" onClick={e => e.stopPropagation()}>
         <div className="modal-handle"/>
-        <div style={{ display:"flex", alignItems:"center", gap:12, padding:"0 4px 14px", borderBottom:"1px solid var(--border)", marginBottom:8 }}>
-          <div style={{ width:46, height:46, borderRadius:16,
-            background: file.type==="image" ? "var(--green-bg)" : file.type==="pdf" ? "var(--red-bg)" : file.type==="audio" ? "var(--purple-bg)" : "var(--bg3)",
-            display:"flex", alignItems:"center", justifyContent:"center", fontSize:24 }}>
-            {file.type==="image" ? "🖼️" : file.type==="pdf" ? "📕" : file.type==="audio" ? "🎵" : file.type==="video" ? "🎬" : "📄"}
-          </div>
-          <div style={{ flex:1, minWidth:0 }}>
-            <p style={{ fontSize:14, fontWeight:700, color:"var(--text)", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{file.fileName}</p>
-            <p style={{ fontSize:12, color:"var(--text3)" }}>{file.fileSize ? (file.fileSize/1024/1024).toFixed(1)+" MB" : file.type}</p>
+        <div className="as-header">
+          <TypeIcon/>
+          <div style={{flex:1,minWidth:0}}>
+            <p className="as-header-title" style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{file.fileName}</p>
+            <p className="as-header-sub">{file.fileSize ? (file.fileSize/1024/1024).toFixed(1)+" MB · " : ""}{file.type}</p>
           </div>
         </div>
-        <div className="menu-list">
-          <div className="menu-item" onClick={() => { onOpen(); onClose(); }}>
-            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>🔍</div> Open
-          </div>
-          <div className="menu-item" onClick={() => { onDownload(); onClose(); }}>
-            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>📥</div> Download
-          </div>
-          <div className="menu-item" onClick={() => { onShare(); onClose(); }}>
-            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>📤</div> Share
-          </div>
-          <div className="menu-item" onClick={() => { onCopy(); onClose(); }}>
-            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>
-              {file.type === "image" ? "📋" : "🔗"}
-            </div> {file.type === "image" ? "Copy image" : "Copy link"}
-          </div>
-          <div className="menu-item" onClick={() => { onFavorite(); onClose(); }}>
-            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>{isFav ? "💔" : "⭐"}</div> {isFav ? "Remove favorite" : "Favorite"}
-          </div>
-          <div className="menu-item" onClick={() => { onMove(); onClose(); }}>
-            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>📂</div> Move to topic
-          </div>
-          <div className="menu-item" onClick={() => setRenaming(true)}>
-            <div className="menu-item-icon" style={{ background:"var(--bg3)" }}>✏️</div> Rename
-          </div>
-          <div className="menu-item menu-danger" onClick={() => { onDelete(); onClose(); }}>
-            <div className="menu-item-icon">🗑️</div> Delete
-          </div>
+        <div className="as-list">
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>} label="Open" onClick={onOpen}/>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>} label="Download" onClick={onDownload}/>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>} label="Share" onClick={onShare}/>
+          <Row icon={file.type==="image"
+            ? <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            : <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>}
+            label={file.type==="image"?"Copy image":"Copy link"} onClick={onCopy}/>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill={isFav?"#f59e0b":"none"} stroke={isFav?"#f59e0b":"currentColor"} strokeWidth="2" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>} label={isFav?"Remove favorite":"Add to favorites"} onClick={onFavorite}/>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 19a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v1"/><path d="M12 12v6m3-3H9"/></svg>} label="Move to topic" onClick={onMove}/>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>} label="Rename" onClick={() => { setRenaming(true); }} />
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>} label="Delete" onClick={onDelete} danger/>
         </div>
+        <button className="as-cancel" onClick={onClose}>Cancel</button>
       </div>
     </div>
   );
@@ -749,7 +1068,11 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
     }
   };
 
-  const downloadFile = (file) => { window.open(file.fileUrl, "_blank"); };
+  const dlFile = async (file) => {
+    showToast("⬇️ Downloading…");
+    try { await downloadFile(file.fileUrl, file.fileName || "file"); }
+    catch { window.open(file.fileUrl, "_blank"); }
+  };
 
   const shareFile = async (file) => {
     const d = { url: file.fileUrl, title: file.fileName || "File" };
@@ -765,7 +1088,7 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
 
   const downloadAll = () => {
     items.forEach((r, i) => {
-      setTimeout(() => window.open(r.fileUrl, "_blank"), i * 300);
+      setTimeout(() => { downloadFile(r.fileUrl, r.fileName || "file").catch(() => window.open(r.fileUrl,"_blank")); }, i * 400);
     });
     showToast(`📥 Opening ${items.length} files…`);
   };
@@ -873,7 +1196,6 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
           padding: images.length > 0 ? "4px" : "10px 12px",
           borderRadius:18, borderBottomRightRadius:4,
           maxWidth:"84%", alignSelf:"flex-end", position:"relative",
-          WebkitTouchCallout:"none", WebkitUserSelect:"none", userSelect:"none",
           cursor:"pointer",
         }}
         onTouchStart={startGroupPress}
@@ -944,76 +1266,25 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
 
       {/* ── Full-screen image viewer ── */}
       {previewIdx !== null && images.length > 0 && (
-        <div
-          id="img-overlay-active"
-          className="img-overlay"
-          onClick={zoom > 1 ? undefined : closePreview}
+        <GroupImageViewer
+          viewerImages={viewerImages}
+          previewIdx={previewIdx}
+          zoom={zoom} zoomOrigin={zoomOrigin}
+          swiping={swiping} swipeDelta={swipeDelta}
+          onClose={closePreview}
+          goPrev={goPrev} goNext={goNext}
+          setPreviewIdx={setPreviewIdx} setZoom={setZoom}
           onTouchStart={onPreviewTouchStart}
           onTouchMove={onPreviewTouchMove}
           onTouchEnd={onPreviewTouchEnd}
           onWheel={onPreviewWheel}
-          style={{ flexDirection:"column", justifyContent:"center" }}
-        >
-          <div style={{ position:"relative", display:"flex", alignItems:"center", justifyContent:"center", width:"100%", height:"100%", overflow:"hidden" }}>
-            <img
-              src={viewerImages[previewIdx].fileUrl} alt=""
-              onClick={onPreviewDoubleTap}
-              style={{
-                maxWidth:"92%", maxHeight:"82%", objectFit:"contain", borderRadius:8,
-                transform: zoom > 1 ? `scale(${zoom})` : `translateX(${swiping ? swipeDelta : 0}px)`,
-                transformOrigin: zoom > 1 ? `${zoomOrigin.x}% ${zoomOrigin.y}%` : "center center",
-                transition: (swiping||zoom>1) ? "none" : "transform 0.22s cubic-bezier(.4,0,.2,1)",
-                userSelect:"none", WebkitUserSelect:"none",
-                cursor: zoom > 1 ? "zoom-out" : "zoom-in",
-              }}
-            />
-            {viewerImages.length > 1 && (
-              <button onClick={goPrev} style={{ position:"absolute", left:12, top:"50%", transform:"translateY(-50%)", width:38, height:38, borderRadius:"50%", background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", color:"#fff", fontSize:18, cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", backdropFilter:"blur(8px)" }}>‹</button>
-            )}
-            {viewerImages.length > 1 && (
-              <button onClick={goNext} style={{ position:"absolute", right:12, top:"50%", transform:"translateY(-50%)", width:38, height:38, borderRadius:"50%", background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", color:"#fff", fontSize:18, cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", backdropFilter:"blur(8px)" }}>›</button>
-            )}
-          </div>
-
-          <button className="img-close" onClick={closePreview}>✕</button>
-
-          {zoom > 1 && (
-            <button onClick={e => { e.stopPropagation(); setZoom(1); }}
-              style={{ position:"absolute", top:16, left:16, background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", borderRadius:20, color:"#fff", fontSize:12, fontWeight:700, padding:"5px 13px", cursor:"pointer", backdropFilter:"blur(8px)" }}>
-              {zoom.toFixed(1)}× · Reset
-            </button>
-          )}
-
-          {viewerImages.length > 1 && (
-            <div style={{ display:"flex", gap:6, justifyContent:"center", position:"absolute", bottom:72, left:0, right:0 }}>
-              {viewerImages.map((_, i) => (
-                <div key={i} onClick={e => { e.stopPropagation(); setPreviewIdx(i); }}
-                  style={{ width:i===previewIdx?20:7, height:7, borderRadius:4, cursor:"pointer",
-                    background:i===previewIdx?"#fff":"rgba(255,255,255,0.38)",
-                    transition:"all 0.22s cubic-bezier(.4,0,.2,1)" }}/>
-              ))}
-            </div>
-          )}
-
-          {/* Per-image actions bar */}
-          <div style={{ position:"absolute", bottom:16, left:0, right:0, display:"flex", justifyContent:"center", gap:10 }}>
-            <button className="img-dl"
-              onClick={e => { e.stopPropagation(); shareFile(viewerImages[previewIdx]); }}
-              style={{ display:"flex", alignItems:"center", gap:6 }}>
-              📤 Share
-            </button>
-            <button className="img-dl"
-              onClick={e => { e.stopPropagation(); window.open(viewerImages[previewIdx].fileUrl,"_blank"); }}
-              style={{ display:"flex", alignItems:"center", gap:6 }}>
-              📥 Download
-            </button>
-          </div>
-
-          <div style={{ position:"absolute", bottom:72, left:0, right:0, textAlign:"center", color:"rgba(255,255,255,0.75)", fontSize:12, fontWeight:600 }}>
-            {viewerImages[previewIdx]?.fileName || ""}
-            {viewerImages.length > 1 && <span style={{ marginLeft:8, opacity:0.6 }}>{previewIdx+1} / {viewerImages.length}</span>}
-          </div>
-        </div>
+          onDoubleTap={onPreviewDoubleTap}
+          onShare={shareFile}
+          onDownload={async (file) => { showToast("⬇️ Downloading…"); try { await downloadFile(file.fileUrl, file.fileName||"file"); } catch { window.open(file.fileUrl,"_blank"); } }}
+          onDelete={deleteFile}
+          onSelectFile={img => { closePreview(); items.forEach(r => r.id===img.id && onSelect(r.id)); }}
+          onCopy={copyImageToClipboard}
+        />
       )}
 
       {/* ── Group context menu (PC right-click) ── */}
@@ -1055,7 +1326,7 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
           isFav={fileMenu.file.isStarred}
           onClose={() => setFileMenu(null)}
           onOpen={() => openFile(fileMenu.file)}
-          onDownload={() => downloadFile(fileMenu.file)}
+          onDownload={() => dlFile(fileMenu.file)}
           onShare={() => shareFile(fileMenu.file)}
           onCopy={async () => {
             if (fileMenu.file.type === "image") {
@@ -1080,7 +1351,7 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
           isFav={fileMenu.file.isStarred}
           onClose={() => setFileMenu(null)}
           onOpen={() => openFile(fileMenu.file)}
-          onDownload={() => downloadFile(fileMenu.file)}
+          onDownload={() => dlFile(fileMenu.file)}
           onShare={() => shareFile(fileMenu.file)}
           onCopy={async () => {
             if (fileMenu.file.type === "image") {
@@ -1281,16 +1552,21 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
   const [imgScale, setImgScale]     = useState(1);
   const [imgPan, setImgPan]         = useState({ x: 0, y: 0 });
   const [imgIdx, setImgIdx] = useState(0);
+  const [singleMenuOpen, setSingleMenuOpen] = useState(false); // tracks three-dot menu state
   const imgTouchRef                 = useRef({});
   const [editModal, setEditModal] = useState(false);
   const [editText, setEditText]   = useState("");
   const [tagModal, setTagModal]   = useState(false);
   const [ocrLoading, setOcrLoad] = useState(false);
-  const [textScanMode, setTextScanMode] = useState(false); // true once OCR words are ready to show as a selectable layer
+  const [textScanMode, setTextScanMode] = useState(false);
   const [textScanLoading, setTextScanLoading] = useState(false);
-  const [scannedWords, setScannedWords] = useState(null); // [{text, x0,y0,x1,y1}] in the ORIGINAL image's pixel space
-  const [scannedImgNaturalSize, setScannedImgNaturalSize] = useState(null); // {w,h} of the image these words belong to
-  const cropImgElRef = useRef(null);
+  const [scannedWords, setScannedWords] = useState(null); // [{text,x0,y0,x1,y1,lineIdx}]
+  const [scannedImgNaturalSize, setScannedImgNaturalSize] = useState(null);
+  const [selectedWordIdxs, setSelectedWordIdxs] = useState(new Set()); // indices of selected words
+  const [dragStart, setDragStart]  = useState(null);  // word index where drag started
+  const [isDragging, setIsDragging] = useState(false);
+  const cropImgElRef  = useRef(null);
+  const scanOverlayRef = useRef(null);
   const [moveModal, setMoveModal] = useState(false);   // Fix #9: Move resource
   const [copyModal, setCopyModal] = useState(false);   // Fix #10: Copy resource
   const [swipeX, setSwipeX]      = useState(0);
@@ -1349,20 +1625,17 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
     }
   };
 
-  // Opens the full-screen image preview in "scan & select" mode: runs OCR once,
-  // keeps the word bounding boxes, and overlays invisible-but-selectable <span>s
-  // positioned exactly over each recognized word — so the user can drag-select
-  // text on the image the same way they would select text on a webpage, then
-  // copy it with the normal OS copy action. No image cropping/canvas involved,
-  // so this works regardless of Cloudinary CORS headers.
+  // ── Google Lens–style: OCR → word boxes → tap/drag to select ────────────────
   const startTextScan = async () => {
     setImgPreview(true);
     setTextScanMode(true);
     setScannedWords(null);
+    setSelectedWordIdxs(new Set());
+    setIsDragging(false);
     setTextScanLoading(true);
 
     if (!navigator.onLine) {
-      showToast("❌ Text scan needs an internet connection — you appear to be offline");
+      showToast("❌ Text scan needs internet connection");
       setTextScanLoading(false);
       return;
     }
@@ -1372,35 +1645,58 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
       showToast("🔍 Scanning text…");
       const tesseractModule = await import("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js");
       const createWorker = tesseractModule.createWorker || tesseractModule.default?.createWorker;
-      if (typeof createWorker !== "function") {
-        throw new Error("Tesseract.js failed to load correctly from CDN");
-      }
-      worker = await createWorker("eng", 1, {
-        errorHandler: (err) => console.warn("Tesseract worker warning:", err),
+      if (typeof createWorker !== "function") throw new Error("Tesseract load failed");
+
+      // Try Bengali + English for better coverage on BD university docs
+      worker = await createWorker(["ben", "eng"], 1, {
+        errorHandler: (err) => console.warn("Tesseract:", err),
       });
+
       const targetUrl = (allImages[imgIdx] || res).fileUrl;
       const { data } = await worker.recognize(targetUrl);
 
-      const words = (data.words || [])
-        .filter(w => w.text && w.text.trim())
-        .map(w => ({ text: w.text, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1 }));
+      // Group words into lines by their vertical centre
+      const rawWords = (data.words || []).filter(w => w.text?.trim());
+      // Assign lineIdx: words whose vertical centres are within 60% of avg line height
+      // are considered the same line — this gives proper reading-order grouping
+      const avgH = rawWords.length
+        ? rawWords.reduce((s, w) => s + (w.bbox.y1 - w.bbox.y0), 0) / rawWords.length
+        : 20;
+      const lineThresh = avgH * 0.6;
 
-      // We need the original image's pixel dimensions to scale word boxes onto
-      // whatever size the <img> is actually rendered at on screen.
+      let lineIdx = 0;
+      let prevMidY = rawWords[0] ? (rawWords[0].bbox.y0 + rawWords[0].bbox.y1) / 2 : 0;
+
+      const words = rawWords.map((w, i) => {
+        const midY = (w.bbox.y0 + w.bbox.y1) / 2;
+        if (i > 0 && Math.abs(midY - prevMidY) > lineThresh) lineIdx++;
+        prevMidY = midY;
+        return {
+          text: w.text,
+          x0: w.bbox.x0, y0: w.bbox.y0,
+          x1: w.bbox.x1, y1: w.bbox.y1,
+          lineIdx,
+          conf: w.confidence || 0,
+        };
+      });
+
+      // Natural size for accurate scaling
       const naturalSize = await new Promise(resolve => {
         const probe = new Image();
         probe.onload = () => resolve({ w: probe.naturalWidth, h: probe.naturalHeight });
-        probe.onerror = () => resolve(null);
+        probe.onerror = () => resolve({ w: 1000, h: 1000 });
         probe.src = targetUrl;
+        setTimeout(() => resolve({ w: 1000, h: 1000 }), 5000);
       });
 
       setScannedWords(words);
       setScannedImgNaturalSize(naturalSize);
+
       if (words.length === 0) showToast("⚠️ No text found in this image");
-      else showToast("✅ Drag over the text to select, then copy");
-    } catch(e) {
+      else showToast(`✅ ${words.length} words found — tap or drag to select`);
+    } catch (e) {
       console.error("Text scan failed:", e);
-      showToast("❌ Couldn't scan this image — try again");
+      showToast("❌ Scan failed — try again");
       setTextScanMode(false);
     } finally {
       if (worker) { try { await worker.terminate(); } catch {} }
@@ -1408,7 +1704,54 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
     }
   };
 
-  const endPress = () => { clearTimeout(pressTimer.current); pressTimer.current = null; };
+  // Build formatted text from selected word indices (line-aware)
+  const getSelectedText = (indices) => {
+    if (!scannedWords || indices.size === 0) return "";
+    const selected = [...indices].sort((a, b) => a - b).map(i => scannedWords[i]);
+    // Group by lineIdx, join words within line by space, join lines by newline
+    const lines = {};
+    selected.forEach(w => {
+      if (!lines[w.lineIdx]) lines[w.lineIdx] = [];
+      lines[w.lineIdx].push(w.text);
+    });
+    return Object.keys(lines).sort((a,b) => +a - +b)
+      .map(l => lines[l].join(" "))
+      .join("\n");
+  };
+
+  const getAllTextFormatted = () => {
+    if (!scannedWords) return "";
+    const lines = {};
+    scannedWords.forEach(w => {
+      if (!lines[w.lineIdx]) lines[w.lineIdx] = [];
+      lines[w.lineIdx].push(w.text);
+    });
+    return Object.keys(lines).sort((a,b) => +a - +b)
+      .map(l => lines[l].join(" "))
+      .join("\n");
+  };
+
+  // Hit-test: which word index is at rendered position (rx, ry)?
+  const wordAtPoint = (rx, ry) => {
+    if (!scannedWords || !scannedImgNaturalSize || !cropImgElRef.current) return -1;
+    const el = cropImgElRef.current;
+    const scaleX = el.clientWidth  / scannedImgNaturalSize.w;
+    const scaleY = el.clientHeight / scannedImgNaturalSize.h;
+    const PAD = 6;
+    return scannedWords.findIndex(w =>
+      rx >= w.x0 * scaleX - PAD && rx <= w.x1 * scaleX + PAD &&
+      ry >= w.y0 * scaleY - PAD && ry <= w.y1 * scaleY + PAD
+    );
+  };
+
+  // Expand selection: from dragStart to current idx (inclusive range)
+  const expandSelection = (startIdx, endIdx) => {
+    const lo = Math.min(startIdx, endIdx);
+    const hi = Math.max(startIdx, endIdx);
+    setSelectedWordIdxs(new Set(Array.from({ length: hi - lo + 1 }, (_, i) => lo + i)));
+  };
+
+
 
   // Fix #4 #6: Long press opens custom context menu, not Google Search
   const startPress = e => {
@@ -1443,6 +1786,7 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
     touchStartX.current = null;
     touchStartY.current = null;
   };
+  const endPress = endSwipe; // alias used in scroll-cancel detection
 
   const handleClick = () => { if (didLong.current) return; if (selectionMode) onSelect(res.id); };
 
@@ -1560,11 +1904,19 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
 
     if (res.type==="video") return (
       <div style={{maxWidth:280}}>
-        <video
-          src={res.fileUrl} controls preload="metadata"
-          style={{width:"100%",borderRadius:12,display:"block",background:"#000",maxHeight:220}}
-          onClick={e=>e.stopPropagation()}
-        />
+        <div style={{position:"relative",cursor:"pointer"}}
+          onClick={() => { if (!selectionMode) { const idx = allImages.findIndex(x=>x.id===res.id); setImgIdx(idx>=0?idx:0); setImgPreview(true); } }}>
+          <video
+            src={res.fileUrl} preload="metadata"
+            style={{width:"100%",borderRadius:12,display:"block",background:"#000",maxHeight:220,pointerEvents:"none"}}
+          />
+          {/* Play overlay */}
+          <div style={{position:"absolute",inset:0,display:"flex",alignItems:"center",justifyContent:"center",borderRadius:12,background:"rgba(0,0,0,0.22)"}}>
+            <div style={{width:44,height:44,borderRadius:"50%",background:"rgba(255,255,255,0.88)",display:"flex",alignItems:"center",justifyContent:"center"}}>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="#111"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            </div>
+          </div>
+        </div>
         {res.caption && <p className="bubble-caption">{res.caption}</p>}
         <p style={{fontSize:11,color:"var(--text4)",marginTop:4,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{res.fileName}</p>
       </div>
@@ -1677,9 +2029,6 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
           transform: swiping ? `translateX(${swipeX}px)` : "translateX(0)",
           transition: swiping ? "none" : "transform 0.25s cubic-bezier(.4,0,.2,1)",
           maxWidth:"100%",
-          WebkitTouchCallout: "none",
-          WebkitUserSelect: "none",
-          userSelect: "none",
         }}
       >
         {isSelected && (
@@ -1703,92 +2052,166 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
       </div>
       </div>
 
-      {/* Fix #6: Custom long-press context menu — no browser interference */}
+      {/* Long-press context menu — redesigned with SVG icons */}
       {showMenu && (
         <div className="modal-overlay" onClick={()=>setShowMenu(false)}>
-          <div className="modal-sheet" onClick={e=>e.stopPropagation()}>
+          <div className="modal-sheet as-sheet" onClick={e=>e.stopPropagation()}>
             <div className="modal-handle"/>
-            <p style={{fontSize:13,color:"var(--text3)",textAlign:"center",marginBottom:12,padding:"0 4px"}}>
-              {(res.type==="text"||res.type==="link")
-                ? res.content?.slice(0,50)+(res.content?.length>50?"...":"")
-                : res.fileName||"Resource"}
-            </p>
-            <div className="menu-list">
-              <div className="menu-item" onClick={()=>{onSelect(res.id);setShowMenu(false);}}>
-                <div className="menu-item-icon">☑️</div> Select
+            {/* Mini header */}
+            <div className="as-header" style={{paddingBottom:12}}>
+              <div className="as-header-icon" style={{background:
+                res.type==="image"?"var(--green-bg)":res.type==="pdf"?"var(--red-bg)":
+                res.type==="audio"?"var(--purple-bg)":res.type==="link"?"#1e3a5f":"var(--bg3)"}}>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none"
+                  stroke={res.type==="image"?"#22c55e":res.type==="pdf"?"#ef4444":res.type==="audio"?"#a855f7":res.type==="link"?"#60a5fa":"var(--text2)"}
+                  strokeWidth="1.8" strokeLinecap="round">
+                  {res.type==="image" && <><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></>}
+                  {res.type==="pdf"   && <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></>}
+                  {res.type==="audio" && <><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></>}
+                  {res.type==="video" && <><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></>}
+                  {res.type==="link"  && <><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></>}
+                  {res.type==="text"  && <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></>}
+                  {(res.type==="file") && <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></>}
+                </svg>
               </div>
+              <div style={{flex:1,minWidth:0}}>
+                <p className="as-header-title" style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
+                  {(res.type==="text"||res.type==="link") ? (res.content?.slice(0,42)||(res.type==="link"?"Link":"Note")) : (res.fileName||"Resource")}
+                </p>
+                <p className="as-header-sub">{res.type} {res.fileSize ? "· "+(res.fileSize/1024/1024).toFixed(1)+" MB" : ""}</p>
+              </div>
+            </div>
+            <div className="as-list">
+              {/* Select */}
+              <div className="as-row" onClick={()=>{onSelect(res.id);setShowMenu(false);}}>
+                <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
+                <span className="as-label">Select</span>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
+              </div>
+              {/* Edit */}
               {(res.type==="text"||res.type==="link") && (
-                <div className="menu-item" onClick={()=>{setEditText(res.content);setEditModal(true);setShowMenu(false);}}>
-                  <div className="menu-item-icon">✏️</div> Edit
+                <div className="as-row" onClick={()=>{setEditText(res.content);setEditModal(true);setShowMenu(false);}}>
+                  <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></span>
+                  <span className="as-label">Edit</span>
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
                 </div>
               )}
-              <div className="menu-item" onClick={()=>{setShowMenu(false);setMoveModal(true);}}>
-                <div className="menu-item-icon">📂</div> Move to topic
+              {/* Star */}
+              <div className="as-row" onClick={()=>{upd({isStarred:!res.isStarred});setShowMenu(false);showToast(res.isStarred?"Star removed":"⭐ Starred!");}}>
+                <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill={res.isStarred?"#f59e0b":"none"} stroke={res.isStarred?"#f59e0b":"currentColor"} strokeWidth="2" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></span>
+                <span className="as-label">{res.isStarred?"Remove star":"Star this"}</span>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
               </div>
-              <div className="menu-item" onClick={()=>{setShowMenu(false);setCopyModal(true);}}>
-                <div className="menu-item-icon">📋</div> Copy to topic
+              {/* Pin */}
+              <div className="as-row" onClick={()=>{upd({isPinned:!res.isPinned});setShowMenu(false);showToast(res.isPinned?"Unpinned":"📌 Pinned!");}}>
+                <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill={res.isPinned?"var(--green)":"none"} stroke={res.isPinned?"var(--green)":"currentColor"} strokeWidth="2" strokeLinecap="round"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17z"/></svg></span>
+                <span className="as-label">{res.isPinned?"Unpin from top":"Pin to top"}</span>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
               </div>
-              <div className="menu-item" onClick={()=>{setShowMenu(false);setTagModal(true);}}>
-                <div className="menu-item-icon">🏷️</div> Add tag
+              {/* Move */}
+              <div className="as-row" onClick={()=>{setShowMenu(false);setMoveModal(true);}}>
+                <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 19a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v1"/><path d="M12 12v6m3-3H9"/></svg></span>
+                <span className="as-label">Move to topic</span>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
               </div>
-              <div className="menu-item" onClick={()=>{upd({isStarred:!res.isStarred});setShowMenu(false);showToast(res.isStarred?"Star removed":"⭐ Starred!");}}>
-                <div className="menu-item-icon">{res.isStarred?"💔":"⭐"}</div> {res.isStarred?"Remove star":"Star this"}
+              {/* Copy to topic */}
+              <div className="as-row" onClick={()=>{setShowMenu(false);setCopyModal(true);}}>
+                <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span>
+                <span className="as-label">Copy to topic</span>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
               </div>
-              <div className="menu-item" onClick={()=>{upd({isPinned:!res.isPinned});setShowMenu(false);showToast(res.isPinned?"Unpinned":"📌 Pinned!");}}>
-                <div className="menu-item-icon">📌</div> {res.isPinned?"Unpin":"Pin to top"}
+              {/* Tag */}
+              <div className="as-row" onClick={()=>{setShowMenu(false);setTagModal(true);}}>
+                <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg></span>
+                <span className="as-label">Add tag</span>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
               </div>
+              {/* Copy text/link/image */}
               {res.type==="text" && (
-                <div className="menu-item" onClick={()=>{navigator.clipboard.writeText(res.content);setShowMenu(false);showToast("✅ Copied!");}}>
-                  <div className="menu-item-icon">📋</div> Copy text
+                <div className="as-row" onClick={()=>{navigator.clipboard.writeText(res.content);setShowMenu(false);showToast("✅ Copied!");}}>
+                  <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span>
+                  <span className="as-label">Copy text</span>
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
                 </div>
               )}
               {res.type==="link" && (
-                <div className="menu-item" onClick={()=>{navigator.clipboard.writeText(res.content);setShowMenu(false);showToast("🔗 Link copied!");}}>
-                  <div className="menu-item-icon">🔗</div> Copy link
+                <div className="as-row" onClick={()=>{navigator.clipboard.writeText(res.content);setShowMenu(false);showToast("🔗 Link copied!");}}>
+                  <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span>
+                  <span className="as-label">Copy link</span>
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
                 </div>
               )}
               {res.type==="image" && (
                 <>
-                  <div className="menu-item" onClick={async()=>{setShowMenu(false);const ok=await copyImageToClipboard(res.fileUrl);showToast(ok?"✅ Image copied!":"🔗 URL copied");}}>
-                    <div className="menu-item-icon">📋</div> Copy image
+                  <div className="as-row" onClick={async()=>{setShowMenu(false);const ok=await copyImageToClipboard(res.fileUrl);showToast(ok?"✅ Image copied!":"🔗 URL copied");}}>
+                    <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span>
+                    <span className="as-label">Copy image</span>
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
                   </div>
-                  <div className="menu-item" onClick={()=>{navigator.clipboard.writeText(res.fileUrl);setShowMenu(false);showToast("🔗 Link copied!");}}>
-                    <div className="menu-item-icon">🔗</div> Copy link
+                  <div className="as-row" onClick={()=>{navigator.clipboard.writeText(res.fileUrl);setShowMenu(false);showToast("🔗 Link copied!");}}>
+                    <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span>
+                    <span className="as-label">Copy image link</span>
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
+                  </div>
+                  {/* OCR */}
+                  <div className="as-row" onClick={runOCR} style={{opacity:ocrLoading?0.5:1}}>
+                    <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="12" y1="7" x2="12" y2="17"/></svg></span>
+                    <span className="as-label">{ocrLoading?"Extracting text…":"Extract text (OCR)"}</span>
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
+                  </div>
+                  {/* Scan & select text */}
+                  <div className="as-row" onClick={()=>{setShowMenu(false);startTextScan();}}>
+                    <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg></span>
+                    <span className="as-label">Scan &amp; select text</span>
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
                   </div>
                 </>
               )}
               {(res.type==="pdf"||res.type==="file"||res.type==="audio"||res.type==="video") && (
-                <div className="menu-item" onClick={()=>{navigator.clipboard.writeText(res.fileUrl||"");setShowMenu(false);showToast("🔗 Link copied!");}}>
-                  <div className="menu-item-icon">🔗</div> Copy link
+                <div className="as-row" onClick={()=>{navigator.clipboard.writeText(res.fileUrl||"");setShowMenu(false);showToast("🔗 Link copied!");}}>
+                  <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span>
+                  <span className="as-label">Copy link</span>
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
                 </div>
               )}
-              {res.type==="image" && (
-                <div className="menu-item" onClick={runOCR} style={{opacity:ocrLoading?0.5:1}}>
-                  <div className="menu-item-icon">🔍</div> {ocrLoading?"Extracting...":"Copy all text in image"}
+              {/* Caption copy */}
+              {res.caption && (
+                <div className="as-row" onClick={()=>{navigator.clipboard.writeText(res.caption);setShowMenu(false);showToast("✅ Caption copied!");}}>
+                  <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
+                  <span className="as-label">Copy caption</span>
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
                 </div>
               )}
-              {res.type==="image" && (
-                <div className="menu-item" onClick={()=>{setShowMenu(false);startTextScan();}}>
-                  <div className="menu-item-icon">🔎</div> Scan & select text
-                </div>
-              )}
-              <div className="menu-item" onClick={shareResource}>
-                <div className="menu-item-icon">📤</div> Share
+              {/* Share */}
+              <div className="as-row" onClick={()=>{shareResource();setShowMenu(false);}}>
+                <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></span>
+                <span className="as-label">Share</span>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
               </div>
+              {/* Download */}
               {res.fileUrl && (
-                <div className="menu-item" onClick={()=>{downloadFile(res.fileUrl,res.fileName||"file");showToast("⬇️ Opening...");setShowMenu(false);}}>
-                  <div className="menu-item-icon">📥</div> Download
+                <div className="as-row" onClick={async()=>{ showToast("⬇️ Downloading…"); try { await downloadFile(res.fileUrl,res.fileName||"file"); } catch { window.open(res.fileUrl,"_blank"); } setShowMenu(false);}}>
+                  <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span>
+                  <span className="as-label">Download</span>
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
                 </div>
               )}
+              {/* Open link */}
               {res.type==="link" && (
-                <div className="menu-item" onClick={()=>{window.open(res.content,"_blank");setShowMenu(false);}}>
-                  <div className="menu-item-icon">🌐</div> Open link
+                <div className="as-row" onClick={()=>{window.open(res.content,"_blank");setShowMenu(false);}}>
+                  <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></span>
+                  <span className="as-label">Open link</span>
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
                 </div>
               )}
-              <div className="menu-item menu-danger" onClick={()=>{onDelete([res.id]);setShowMenu(false);}}>
-                <div className="menu-item-icon">🗑️</div> Delete
+              {/* Delete */}
+              <div className="as-row as-row-danger" onClick={()=>{onDelete([res.id]);setShowMenu(false);}}>
+                <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg></span>
+                <span className="as-label">Delete</span>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
               </div>
             </div>
+            <button className="as-cancel" onClick={()=>setShowMenu(false)}>Cancel</button>
           </div>
         </div>
       )}
@@ -1811,6 +2234,8 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
             }
           }}
           onClick={e => {
+            // If three-dot menu open, just close it — don't close the viewer
+            if (singleMenuOpen) { setSingleMenuOpen(false); return; }
             if (imgScale <= 1) { setImgPreview(false); setImgScale(1); setImgPan({ x:0, y:0 }); }
           }}
           onTouchStart={e => {
@@ -1874,6 +2299,20 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
           }}
           style={{ touchAction: "none" }}
         >
+          {(allImages[imgIdx]||res).type === "video" ? (
+            <video
+              key={(allImages[imgIdx]||res).fileUrl}
+              src={(allImages[imgIdx]||res).fileUrl}
+              controls
+              autoPlay
+              style={{
+                maxWidth:"92%", maxHeight:"82%",
+                objectFit:"contain", borderRadius:8, outline:"none",
+                background:"#000",
+              }}
+              onClick={e => e.stopPropagation()}
+            />
+          ) : (
           <img
             ref={cropImgElRef}
             src={(allImages[imgIdx]||res).fileUrl} alt=""
@@ -1887,22 +2326,27 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
               cursor: textScanMode ? "text" : (imgScale > 1 ? "grab" : "zoom-in"),
             }}
           />
+          )}
 
-          {/* Selectable text layer — invisible spans positioned exactly over each
-              recognized word, so the browser's native text selection/copy works
-              directly on top of the image. This is what makes it behave like
-              Google Lens's "select text" mode instead of a manual crop tool. */}
+          {/* ── Google Lens–style text selection overlay ── */}
           {textScanMode && (
             <div
+              ref={scanOverlayRef}
               style={{
                 position:"absolute", inset:0,
                 display:"flex", alignItems:"center", justifyContent:"center",
-                zIndex:5, pointerEvents: textScanLoading ? "none" : "auto",
+                zIndex:5, touchAction:"none",
               }}
+              onClick={e => e.stopPropagation()}
             >
               {textScanLoading && (
-                <div style={{ color:"#fff", fontSize:14, fontWeight:600, background:"rgba(0,0,0,0.5)", padding:"10px 18px", borderRadius:20 }}>
-                  🔍 Scanning…
+                <div style={{ color:"#fff", fontSize:14, fontWeight:600,
+                  background:"rgba(0,0,0,0.55)", padding:"12px 22px",
+                  borderRadius:24, display:"flex", alignItems:"center", gap:10 }}>
+                  <div style={{ width:16, height:16, borderRadius:"50%",
+                    border:"2px solid rgba(255,255,255,0.3)", borderTopColor:"#fff",
+                    animation:"spin 0.7s linear infinite" }}/>
+                  Scanning…
                 </div>
               )}
 
@@ -1912,84 +2356,267 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
                 const renderedH = imgEl.clientHeight;
                 const scaleX = renderedW / scannedImgNaturalSize.w;
                 const scaleY = renderedH / scannedImgNaturalSize.h;
-                // Small hit-slop so the selectable area is a bit larger than the tight
-                // OCR bounding box — this fixes imprecise double-tap-to-select-word,
-                // since a tap that's a few px off the exact glyph edge still lands
-                // inside the span instead of falling through to the wrapper.
-                const PAD = 3;
+
+                // Position overlay exactly over the rendered img element
+                const imgRect = imgEl.getBoundingClientRect();
+                const overlayRect = scanOverlayRef.current?.getBoundingClientRect();
+                const offsetX = overlayRect ? imgRect.left - overlayRect.left : 0;
+                const offsetY = overlayRect ? imgRect.top  - overlayRect.top  : 0;
+
+                const pointerAtXY = (clientX, clientY) => {
+                  if (!overlayRect) return -1;
+                  const rx = clientX - overlayRect.left - offsetX;
+                  const ry = clientY - overlayRect.top  - offsetY;
+                  return wordAtPoint(rx, ry);
+                };
+
                 return (
                   <div
-                    style={{ position:"relative", width:renderedW, height:renderedH, touchAction:"auto" }}
-                    onClick={e => e.stopPropagation()}
+                    style={{
+                      position:"absolute",
+                      left: offsetX, top: offsetY,
+                      width: renderedW, height: renderedH,
+                      cursor:"text",
+                    }}
+                    // Touch: tap = single word, double-tap = line, drag = range
+                    onTouchStart={e => {
+                      e.stopPropagation();
+                      const t = e.touches[0];
+                      const idx = pointerAtXY(t.clientX, t.clientY);
+                      if (idx < 0) return;
+
+                      const now = Date.now();
+                      const last = scanOverlayRef.current?._lastTap || 0;
+                      const lastIdx = scanOverlayRef.current?._lastTapIdx ?? -1;
+                      if (scanOverlayRef.current) {
+                        scanOverlayRef.current._lastTap = now;
+                        scanOverlayRef.current._lastTapIdx = idx;
+                      }
+
+                      // Double-tap same word → select whole line
+                      if (now - last < 320 && lastIdx === idx) {
+                        const lineIdx = scannedWords[idx].lineIdx;
+                        const lineWords = new Set(
+                          scannedWords.map((w, i) => w.lineIdx === lineIdx ? i : -1).filter(i => i >= 0)
+                        );
+                        setSelectedWordIdxs(lineWords);
+                        setIsDragging(false);
+                        return;
+                      }
+
+                      setDragStart(idx);
+                      setIsDragging(true);
+                      setSelectedWordIdxs(new Set([idx]));
+                    }}
+                    // Touch: drag to select range; double-tap = select whole line
+                    onTouchStart={e => {
+                      e.stopPropagation();
+                      const t = e.touches[0];
+                      const idx = pointerAtXY(t.clientX, t.clientY);
+                      if (idx < 0) return;
+
+                      // Double-tap detection for line select
+                      const now = Date.now();
+                      const last = scanOverlayRef.current?._lastTap || 0;
+                      const lastIdx = scanOverlayRef.current?._lastTapIdx ?? -1;
+                      if (now - last < 300 && lastIdx === idx) {
+                        // Double-tap → select whole line
+                        const lineIdx = scannedWords[idx].lineIdx;
+                        const lineWords = new Set(
+                          scannedWords.reduce((acc, w, i) => { if (w.lineIdx === lineIdx) acc.push(i); return acc; }, [])
+                        );
+                        setSelectedWordIdxs(lineWords);
+                        setDragStart(idx);
+                        if (scanOverlayRef.current) { scanOverlayRef.current._lastTap = 0; scanOverlayRef.current._lastTapIdx = -1; }
+                        return;
+                      }
+                      if (scanOverlayRef.current) { scanOverlayRef.current._lastTap = now; scanOverlayRef.current._lastTapIdx = idx; }
+
+                      setDragStart(idx);
+                      setIsDragging(true);
+                      setSelectedWordIdxs(new Set([idx]));
+                    }}
+                    onTouchMove={e => {
+                      e.stopPropagation();
+                      if (!isDragging || dragStart === null) return;
+                      const t = e.touches[0];
+                      const idx = pointerAtXY(t.clientX, t.clientY);
+                      if (idx >= 0) expandSelection(dragStart, idx);
+                    }}
+                    onTouchEnd={e => { e.stopPropagation(); setIsDragging(false); }}
+
+                    // onClick handles: single click, shift+click (range), triple-click (line)
+                    onClick={e => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      const idx = pointerAtXY(e.clientX, e.clientY);
+                      if (idx < 0) return;
+
+                      // Triple-click (e.detail === 3) → select whole line
+                      if (e.detail >= 3) {
+                        const lineIdx = scannedWords[idx].lineIdx;
+                        const lineWords = new Set(
+                          scannedWords.reduce((acc, w, i) => {
+                            if (w.lineIdx === lineIdx) acc.push(i);
+                            return acc;
+                          }, [])
+                        );
+                        setSelectedWordIdxs(lineWords);
+                        setDragStart(idx);
+                        return;
+                      }
+
+                      // Shift+click → extend range from last anchor
+                      if (e.shiftKey && dragStart !== null) {
+                        expandSelection(dragStart, idx);
+                        return;
+                      }
+
+                      // Single click → toggle word, set new anchor
+                      setDragStart(idx);
+                      setSelectedWordIdxs(prev => {
+                        const next = new Set(prev);
+                        if (next.has(idx) && next.size === 1) next.delete(idx);
+                        else { next.clear(); next.add(idx); }
+                        return next;
+                      });
+                    }}
+
+                    // Drag with mouse held down
+                    onMouseDown={e => {
+                      e.stopPropagation();
+                      const idx = pointerAtXY(e.clientX, e.clientY);
+                      if (idx >= 0) { setDragStart(idx); setIsDragging(true); }
+                    }}
+                    onMouseMove={e => {
+                      if (!isDragging || dragStart === null) return;
+                      const idx = pointerAtXY(e.clientX, e.clientY);
+                      if (idx >= 0) expandSelection(dragStart, idx);
+                    }}
+                    onMouseUp={() => setIsDragging(false)}
                   >
-                    {scannedWords.map((w, i) => (
-                      <span
-                        key={i}
-                        style={{
+                    {scannedWords.map((w, i) => {
+                      const isSel = selectedWordIdxs.has(i);
+                      return (
+                        <div key={i} style={{
                           position:"absolute",
-                          left: w.x0 * scaleX - PAD,
-                          top: w.y0 * scaleY - PAD,
-                          width: (w.x1 - w.x0) * scaleX + PAD * 2,
-                          height: (w.y1 - w.y0) * scaleY + PAD * 2,
-                          fontSize: Math.max(8, (w.y1 - w.y0) * scaleY * 0.85),
-                          lineHeight: 1,
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          color: "transparent",
-                          background: "rgba(255,255,0,0.18)",
-                          borderRadius: 2,
-                          whiteSpace: "nowrap",
-                          overflow: "hidden",
-                          cursor: "text",
-                          userSelect: "text",
-                          WebkitUserSelect: "text",
-                          touchAction: "auto",
-                        }}
-                      >{w.text}</span>
-                    ))}
+                          left:  w.x0 * scaleX,
+                          top:   w.y0 * scaleY,
+                          width: (w.x1 - w.x0) * scaleX,
+                          height:(w.y1 - w.y0) * scaleY,
+                          background: isSel
+                            ? "rgba(59,130,246,0.45)"
+                            : "rgba(255,255,255,0.08)",
+                          border: isSel
+                            ? "1.5px solid rgba(96,165,250,0.8)"
+                            : "1px solid rgba(255,255,255,0.10)",
+                          borderRadius: 3,
+                          boxSizing:"border-box",
+                          transition:"background 0.08s, border-color 0.08s",
+                          pointerEvents:"none",   // let parent div handle events
+                        }}/>
+                      );
+                    })}
                   </div>
                 );
               })()}
             </div>
           )}
 
-          {/* Text-scan mode action bar */}
+          {/* ── Text-scan toolbar ── */}
           {textScanMode ? (
-            <div style={{ position:"absolute", bottom:16, left:0, right:0, display:"flex", justifyContent:"center", gap:10, zIndex:6 }}>
-              <button onClick={e => { e.stopPropagation(); setTextScanMode(false); setScannedWords(null); }}
-                style={{ padding:"9px 18px", borderRadius:20, border:"1px solid rgba(255,255,255,0.3)", background:"rgba(0,0,0,0.4)", color:"#fff", fontSize:13, fontWeight:600, cursor:"pointer" }}>
-                Done
-              </button>
-              {!textScanLoading && scannedWords?.length > 0 && (
-                <button onClick={async e => {
-                    e.stopPropagation();
-                    const all = scannedWords.map(w => w.text).join(" ");
-                    await navigator.clipboard.writeText(all);
-                    showToast("✅ Copied all scanned text!");
-                  }}
-                  style={{ padding:"9px 18px", borderRadius:20, border:"none", background:"var(--green)", color:"#fff", fontSize:13, fontWeight:700, cursor:"pointer" }}>
-                  📋 Copy All
-                </button>
+            <div style={{
+              position:"absolute", bottom:0, left:0, right:0,
+              background:"rgba(10,10,18,0.92)", backdropFilter:"blur(16px)",
+              borderTop:"1px solid rgba(255,255,255,0.10)",
+              padding:"12px 16px max(env(safe-area-inset-bottom),14px)",
+              zIndex:6,
+            }}>
+              {/* Selected text preview */}
+              {selectedWordIdxs.size > 0 && (
+                <div style={{
+                  background:"rgba(255,255,255,0.07)", borderRadius:10,
+                  padding:"8px 12px", marginBottom:10,
+                  fontSize:13, color:"rgba(255,255,255,0.85)",
+                  lineHeight:1.5, maxHeight:64, overflowY:"auto",
+                  wordBreak:"break-word", userSelect:"text", WebkitUserSelect:"text",
+                }}>
+                  {getSelectedText(selectedWordIdxs)}
+                </div>
               )}
+              <div style={{ display:"flex", gap:8, justifyContent:"center", flexWrap:"wrap" }}>
+                {/* Select All */}
+                <button onClick={e => {
+                  e.stopPropagation();
+                  setSelectedWordIdxs(new Set(scannedWords?.map((_,i) => i) || []));
+                }} style={{ padding:"9px 16px", borderRadius:20, border:"1px solid rgba(255,255,255,0.2)", background:"rgba(255,255,255,0.10)", color:"#fff", fontSize:13, fontWeight:600, cursor:"pointer" }}>
+                  Select all
+                </button>
+                {/* Copy Selected */}
+                {selectedWordIdxs.size > 0 && (
+                  <button onClick={async e => {
+                    e.stopPropagation();
+                    const txt = getSelectedText(selectedWordIdxs);
+                    await navigator.clipboard.writeText(txt);
+                    showToast("✅ Copied: " + txt.slice(0,40) + (txt.length>40?"…":""));
+                  }} style={{ padding:"9px 16px", borderRadius:20, border:"none", background:"var(--green)", color:"#fff", fontSize:13, fontWeight:700, cursor:"pointer" }}>
+                    Copy selected ({selectedWordIdxs.size})
+                  </button>
+                )}
+                {/* Copy All formatted */}
+                {!textScanLoading && scannedWords?.length > 0 && (
+                  <button onClick={async e => {
+                    e.stopPropagation();
+                    const txt = getAllTextFormatted();
+                    await navigator.clipboard.writeText(txt);
+                    showToast("✅ All text copied!");
+                  }} style={{ padding:"9px 16px", borderRadius:20, border:"1px solid rgba(255,255,255,0.2)", background:"rgba(255,255,255,0.07)", color:"#fff", fontSize:13, fontWeight:600, cursor:"pointer" }}>
+                    Copy all
+                  </button>
+                )}
+                {/* Clear selection */}
+                {selectedWordIdxs.size > 0 && (
+                  <button onClick={e => { e.stopPropagation(); setSelectedWordIdxs(new Set()); }}
+                    style={{ padding:"9px 16px", borderRadius:20, border:"1px solid rgba(255,255,255,0.15)", background:"transparent", color:"rgba(255,255,255,0.6)", fontSize:13, cursor:"pointer" }}>
+                    Clear
+                  </button>
+                )}
+                {/* Done */}
+                <button onClick={e => { e.stopPropagation(); setTextScanMode(false); setScannedWords(null); setSelectedWordIdxs(new Set()); }}
+                  style={{ padding:"9px 16px", borderRadius:20, border:"1px solid rgba(255,255,255,0.15)", background:"transparent", color:"rgba(255,255,255,0.7)", fontSize:13, fontWeight:600, cursor:"pointer" }}>
+                  Done
+                </button>
+              </div>
             </div>
           ) : (
-            <button className="img-close" onClick={() => { setImgPreview(false); setImgScale(1); setImgPan({ x:0, y:0 }); }}>✕</button>
+            <>
+              {/* Close button top-left */}
+              <button onClick={() => { setImgPreview(false); setImgScale(1); setImgPan({ x:0, y:0 }); setTextScanMode(false); setScannedWords(null); }}
+                style={{ position:"absolute", top:18, left:18, width:40, height:40, borderRadius:"50%", background:"rgba(255,255,255,0.10)", border:"1px solid rgba(255,255,255,0.14)", color:"#fff", display:"flex", alignItems:"center", justifyContent:"center", cursor:"pointer", backdropFilter:"blur(8px)" }}>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+              {/* Three-dot menu top-right */}
+              <SingleViewerMenu
+                cur={allImages[imgIdx]||res}
+                onStartTextScan={() => startTextScan()}
+                onShare={() => shareResource()}
+                onDownload={async () => { showToast("⬇️ Downloading…"); try { await downloadFile((allImages[imgIdx]||res).fileUrl, (allImages[imgIdx]||res).fileName||"image.jpg"); } catch { window.open((allImages[imgIdx]||res).fileUrl,"_blank"); } }}
+                onCopyImg={async () => { const ok = await copyImageToClipboard((allImages[imgIdx]||res).fileUrl); showToast(ok?"✅ Image copied!":"🔗 URL copied"); }}
+                onCopyLink={() => { navigator.clipboard.writeText((allImages[imgIdx]||res).fileUrl); showToast("🔗 Link copied!"); }}
+                onSelect={() => { setImgPreview(false); onSelect(res.id); }}
+                onDelete={() => { setImgPreview(false); onDelete([res.id]); }}
+                onMenuOpenChange={setSingleMenuOpen}
+              />
+            </>
           )}
           {imgScale > 1 && !textScanMode && (
             <button onClick={e => { e.stopPropagation(); setImgScale(1); setImgPan({ x:0, y:0 }); }}
-              style={{ position:"absolute", top:16, left:16, background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", borderRadius:20, color:"#fff", fontSize:12, fontWeight:700, padding:"5px 13px", cursor:"pointer" }}>
+              style={{ position:"absolute", top:70, left:16, background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", borderRadius:20, color:"#fff", fontSize:12, fontWeight:700, padding:"5px 13px", cursor:"pointer" }}>
               {imgScale.toFixed(1)}× · Reset
             </button>
           )}
-          {!textScanMode && (
-            <button onClick={e => { e.stopPropagation(); startTextScan(); }}
-              style={{ position:"absolute", top:16, right:16, background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", borderRadius:20, color:"#fff", fontSize:12, fontWeight:700, padding:"5px 13px", cursor:"pointer" }}>
-              🔎 Select Text
-            </button>
-          )}
-          {allImages.length > 1 && (
-            <div style={{ position:"absolute", bottom:72, left:0, right:0, display:"flex", gap:6, justifyContent:"center" }}>
+          {allImages.length > 1 && !textScanMode && (
+            <div style={{ position:"absolute", bottom:88, left:0, right:0, display:"flex", gap:6, justifyContent:"center" }}>
               {allImages.map((_, i) => (
                 <div key={i} onClick={e => { e.stopPropagation(); setImgIdx(i); setImgScale(1); setImgPan({x:0,y:0}); }}
                   style={{ width:i===imgIdx?20:7, height:7, borderRadius:4, cursor:"pointer",
@@ -1998,12 +2625,18 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
               ))}
             </div>
           )}
-          <button className="img-dl" onClick={e => { e.stopPropagation(); downloadFile(res.fileUrl, res.fileName||"image.jpg"); showToast("⬇️ Downloading..."); }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
-            </svg>
-            Download
-          </button>
+          {!textScanMode && (
+            <div style={{ position:"absolute", bottom:20, left:0, right:0, display:"flex", justifyContent:"center", gap:10 }}>
+              <button className="img-dl" onClick={e => { e.stopPropagation(); shareResource(); }} style={{ display:"flex", alignItems:"center", gap:7 }}>
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+                Share
+              </button>
+              <button className="img-dl" onClick={async e => { e.stopPropagation(); showToast("⬇️ Downloading…"); try { await downloadFile((allImages[imgIdx]||res).fileUrl, (allImages[imgIdx]||res).fileName||"image.jpg"); } catch { window.open((allImages[imgIdx]||res).fileUrl,"_blank"); } }} style={{ display:"flex", alignItems:"center", gap:7 }}>
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                Download
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -2085,6 +2718,8 @@ export default function Topic() {
   const [pinnedModal,  setPinnedModal]= useState(false);
   const [pendingFiles, setPending]    = useState([]);
   const [uploadQuality,setQuality]    = useState("hd");
+  // WhatsApp-style: optimistic bubbles shown instantly while uploading
+  const [optimisticItems, setOptimistic] = useState([]); // [{id, localUrl, type, fileName, caption}]
   const [isRecording,  setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const mediaRecorderRef = useRef(null);
@@ -2340,13 +2975,23 @@ const isImageFile = f.type.startsWith("image/");
     setUploading(true);
     setProgress(10);
     setLabel(total>1?`Uploading ${idx+1}/${total}...`:"Uploading...");
+
+    // WhatsApp-style: show instant local preview bubble in chat immediately
+    const isImage = f.type.startsWith("image/");
+    const isPdf   = f.type === "application/pdf";
+    const isVideo = f.type.startsWith("video/");
+    const isAudio = f.type.startsWith("audio/");
+    const localUrl = isImage || isVideo ? URL.createObjectURL(f) : null;
+    const tempId = `temp_${Date.now()}_${idx}`;
+    if (total === 1 || idx === 0) {
+      setOptimistic(prev => [...prev, {
+        id: tempId, localUrl, type: isImage?"image":isPdf?"pdf":isVideo?"video":isAudio?"audio":"file",
+        fileName: f.name, fileSize: f.size, caption: caption||"", uploading: true,
+      }]);
+      scrollToBottom("smooth");
+    }
+
     try {
-      const isImage = f.type.startsWith("image/");
-      const isPdf   = f.type === "application/pdf";
-      const isVideo = f.type.startsWith("video/");
-      // Fix #2: Detect audio properly
-      const isAudio = f.type.startsWith("audio/");
-      // Fix #2: Cloudinary uses 'raw' for audio (not 'video') for most audio formats
       const cloudinaryType = isImage ? "image" : isVideo ? "video" : "raw";
       const finalFile = isImage&&quality==="compressed" ? await compressImage(f) : f;
       const url = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${cloudinaryType}/upload`;
@@ -2360,6 +3005,9 @@ const isImageFile = f.type.startsWith("image/");
       if (!res.ok) throw new Error((await res.json().catch(()=>({}))).error?.message||`HTTP ${res.status}`);
       const data = await res.json();
       setProgress(100);
+      // Remove optimistic bubble — real one will come via onSnapshot
+      setOptimistic(prev => prev.filter(o => o.id !== tempId));
+      if (localUrl) URL.revokeObjectURL(localUrl);
       // Fix #2/#3: Save audio with correct type
       await addDoc(collection(db,"users",uid,"topics",topicId,"resources"), {
         type:isImage?"image":isPdf?"pdf":isVideo?"video":isAudio?"audio":"file",
@@ -2373,6 +3021,8 @@ const isImageFile = f.type.startsWith("image/");
       }
       if (total===1) showToast("✅ Uploaded!");
     } catch(e) {
+      setOptimistic(prev => prev.filter(o => o.id !== tempId));
+      if (localUrl) URL.revokeObjectURL(localUrl);
       showToast("❌ "+(e.message||"Upload failed"));
     }
     setProgress(0);
@@ -2576,8 +3226,8 @@ const isImageFile = f.type.startsWith("image/");
   const pinned   = resources.filter(r=>r.isPinned);
 
   const allImagesFlat = renderable.flatMap(row => {
-  if (row.type === "group") return row.items.filter(r => r.type === "image");
-  if (row.res?.type === "image") return [row.res];
+  if (row.type === "group") return row.items.filter(r => r.type === "image" || r.type === "video");
+  if (row.res?.type === "image" || row.res?.type === "video") return [row.res];
   return [];
 });
   const name  = decodeURIComponent(topicName||"Topic");
@@ -2670,7 +3320,38 @@ const isImageFile = f.type.startsWith("image/");
             </div>
           );
         })}
-        {uploading && (
+
+        {/* WhatsApp-style: instant optimistic preview bubbles while uploading */}
+        {optimisticItems.map(item => (
+          <div key={item.id} style={{ alignSelf:"flex-end", maxWidth:"84%", margin:"2px 8px", opacity:0.75, position:"relative" }}>
+            <div className="bubble" style={{ borderRadius:18, borderBottomRightRadius:4, overflow:"hidden" }}>
+              {item.type==="image" && item.localUrl && (
+                <img src={item.localUrl} alt="" style={{ maxWidth:220, maxHeight:220, width:"100%", objectFit:"cover", borderRadius:12, display:"block" }}/>
+              )}
+              {item.type==="video" && item.localUrl && (
+                <video src={item.localUrl} preload="metadata" style={{ maxWidth:240, maxHeight:200, borderRadius:12, display:"block", background:"#000" }}/>
+              )}
+              {(item.type==="pdf"||item.type==="audio"||item.type==="file") && (
+                <div style={{ display:"flex", alignItems:"center", gap:12, padding:"10px 14px", minWidth:180 }}>
+                  <div style={{ width:40, height:40, borderRadius:10, background:item.type==="pdf"?"var(--red-bg)":item.type==="audio"?"var(--purple-bg)":"var(--bg3)", display:"flex", alignItems:"center", justifyContent:"center", fontSize:20, flexShrink:0 }}>
+                    {item.type==="pdf"?"📕":item.type==="audio"?"🎵":"📄"}
+                  </div>
+                  <div style={{ flex:1, minWidth:0 }}>
+                    <p style={{ fontSize:12, fontWeight:600, color:"var(--text)", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{item.fileName}</p>
+                    <p style={{ fontSize:10, color:"var(--text3)" }}>{item.fileSize?(item.fileSize/1024/1024).toFixed(1)+" MB":""}</p>
+                  </div>
+                </div>
+              )}
+              {item.caption && <p className="bubble-caption" style={{ padding:"4px 10px 6px" }}>{item.caption}</p>}
+            </div>
+            {/* Uploading spinner overlay */}
+            <div style={{ position:"absolute", bottom:10, right:10, width:22, height:22, borderRadius:"50%", background:"rgba(0,0,0,0.45)", display:"flex", alignItems:"center", justifyContent:"center" }}>
+              <div style={{ width:13, height:13, borderRadius:"50%", border:"2px solid rgba(255,255,255,0.4)", borderTopColor:"#fff", animation:"spin 0.7s linear infinite" }}/>
+            </div>
+          </div>
+        ))}
+
+        {uploading && optimisticItems.length === 0 && (
           <div className="upload-bubble">
             <p style={{fontSize:13,color:"var(--text)",fontWeight:500}}>{uploadLabel||"Uploading..."} {uploadProgress}%</p>
             <div className="upload-track"><div className="upload-fill" style={{width:`${uploadProgress}%`}}/></div>
