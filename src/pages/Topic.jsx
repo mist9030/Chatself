@@ -152,6 +152,127 @@ function SelectionBar({ selected, onCopy, onDelete, onShare, onMove, onTag, onCl
 }
 
 // ── Three-dot menu for single ResourceBubble fullscreen viewer ────────────────
+// ── ScanOverlayModal — standalone Lens-style scan for any imageUrl ────────────
+function ScanOverlayModal({ imageUrl, onClose }) {
+  const [loading, setLoading]  = useState(true);
+  const [words,   setWords]    = useState(null);
+  const [natSize, setNatSize]  = useState(null);
+  const [selIdxs, setSelIdxs]  = useState(new Set());
+  const [dragSt,  setDragSt]   = useState(null);
+  const [drag,    setDrag]      = useState(false);
+  const imgRef     = useRef(null);
+
+  useEffect(() => {
+    let cancelled = false, worker = null;
+    (async () => {
+      showToast("🔍 Scanning text…");
+      try {
+        const mod = await import("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js");
+        const cw  = mod.createWorker || mod.default?.createWorker;
+        worker = await cw(["ben","eng"], 1, { errorHandler:()=>{} });
+        const { data } = await worker.recognize(imageUrl);
+        if (cancelled) return;
+        const avgH = data.words?.length ? data.words.reduce((s,w)=>s+(w.bbox.y1-w.bbox.y0),0)/data.words.length : 20;
+        const thr  = avgH * 0.6;
+        let li=0, pY=data.words?.[0]?(data.words[0].bbox.y0+data.words[0].bbox.y1)/2:0;
+        const parsed = (data.words||[]).filter(w=>w.text?.trim()).map((w,i)=>{
+          const mY=(w.bbox.y0+w.bbox.y1)/2; if(i>0&&Math.abs(mY-pY)>thr)li++; pY=mY;
+          return {text:w.text,x0:w.bbox.x0,y0:w.bbox.y0,x1:w.bbox.x1,y1:w.bbox.y1,lineIdx:li};
+        });
+        const ns = await new Promise(res=>{
+          const p=new Image(); p.onload=()=>res({w:p.naturalWidth,h:p.naturalHeight});
+          p.onerror=()=>res({w:1000,h:1000}); p.src=imageUrl;
+          setTimeout(()=>res({w:1000,h:1000}),5000);
+        });
+        if (!cancelled) {
+          setWords(parsed); setNatSize(ns); setLoading(false);
+          if(!parsed.length) showToast("\u26a0\ufe0f No text found"); else showToast(`\u2705 ${parsed.length} words found — tap or drag to select`);
+        }
+      } catch { if(!cancelled){ showToast("\u274c Scan failed"); onClose(); } }
+      finally { if(worker){try{await worker.terminate();}catch{}} }
+    })();
+    return ()=>{cancelled=true;};
+  }, [imageUrl]);
+
+  useEffect(()=>{ const h=(e)=>{if(e.key==="Escape")onClose();}; window.addEventListener("keydown",h); return()=>window.removeEventListener("keydown",h); },[onClose]);
+
+  const hit = (clientX, clientY) => {
+    if (!words||!natSize||!imgRef.current) return -1;
+    const el=imgRef.current, r=el.getBoundingClientRect();
+    const rx=clientX-r.left, ry=clientY-r.top;
+    const sx=el.clientWidth/natSize.w, sy=el.clientHeight/natSize.h, P=8;
+    return words.findIndex(w=>rx>=w.x0*sx-P&&rx<=w.x1*sx+P&&ry>=w.y0*sy-P&&ry<=w.y1*sy+P);
+  };
+  const expand = (a,b) => { const lo=Math.min(a,b),hi=Math.max(a,b); setSelIdxs(new Set(Array.from({length:hi-lo+1},(_,i)=>lo+i))); };
+  const getText = (ids) => {
+    if(!words||!ids.size)return "";
+    const lines={}; [...ids].sort((a,b)=>a-b).map(i=>words[i]).forEach(w=>{if(!lines[w.lineIdx])lines[w.lineIdx]=[];lines[w.lineIdx].push(w.text);});
+    return Object.keys(lines).sort((a,b)=>+a-+b).map(l=>lines[l].join(" ")).join("\n");
+  };
+  const getAllText = () => { if(!words)return ""; const L={}; words.forEach(w=>{if(!L[w.lineIdx])L[w.lineIdx]=[];L[w.lineIdx].push(w.text);}); return Object.keys(L).sort((a,b)=>+a-+b).map(l=>L[l].join(" ")).join("\n"); };
+
+  const el  = imgRef.current;
+  const scX = el&&natSize ? el.clientWidth /natSize.w : 1;
+  const scY = el&&natSize ? el.clientHeight/natSize.h : 1;
+
+  const Btn = ({onClick,children,primary,muted})=>(
+    <button onClick={onClick} style={{padding:"7px 14px",borderRadius:18,border:primary?"none":"1px solid rgba(255,255,255,0.2)",background:primary?"var(--green)":muted?"transparent":"rgba(255,255,255,0.10)",color:muted?"rgba(255,255,255,0.55)":"#fff",fontSize:12.5,fontWeight:primary?700:600,cursor:"pointer"}}>{children}</button>
+  );
+
+  return (
+    <div style={{position:"fixed",inset:0,zIndex:310,background:"rgba(5,7,14,0.97)",display:"flex",flexDirection:"column",animation:"fadeIn .15s ease"}} onClick={e=>e.stopPropagation()}>
+      {/* Close */}
+      <button onClick={onClose} style={{position:"absolute",top:18,left:18,width:40,height:40,borderRadius:"50%",background:"rgba(255,255,255,0.10)",border:"1px solid rgba(255,255,255,0.14)",color:"#fff",display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",backdropFilter:"blur(8px)",zIndex:10}}>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      {/* Scrollable image area */}
+      <div style={{flex:1,overflow:"auto",display:"flex",justifyContent:"center",alignItems:"flex-start",paddingTop:64,paddingBottom:140,position:"relative"}}>
+        {loading && (
+          <div style={{position:"fixed",top:"45%",left:"50%",transform:"translate(-50%,-50%)",color:"#fff",fontSize:14,fontWeight:600,background:"rgba(0,0,0,0.6)",padding:"12px 22px",borderRadius:24,display:"flex",alignItems:"center",gap:10,zIndex:20}}>
+            <div style={{width:16,height:16,borderRadius:"50%",border:"2px solid rgba(255,255,255,0.3)",borderTopColor:"#fff",animation:"spin 0.7s linear infinite"}}/>
+            Scanning…
+          </div>
+        )}
+        <div style={{position:"relative",display:"inline-block"}}>
+          <img ref={imgRef} src={imageUrl} alt="" style={{maxWidth:"96vw",maxHeight:"none",objectFit:"contain",borderRadius:6,display:"block",userSelect:"none",WebkitUserSelect:"none"}}/>
+          {words&&natSize&&el&&(
+            <div
+              style={{position:"absolute",left:0,top:0,width:el.clientWidth,height:el.clientHeight,cursor:"text"}}
+              onMouseDown={e=>{const i=hit(e.clientX,e.clientY);if(i<0)return;setDragSt(i);setDrag(true);setSelIdxs(new Set([i]));}}
+              onMouseMove={e=>{if(!drag||dragSt===null)return;const i=hit(e.clientX,e.clientY);if(i>=0)expand(dragSt,i);}}
+              onMouseUp={()=>setDrag(false)}
+              onClick={e=>{
+                const i=hit(e.clientX,e.clientY);if(i<0)return;
+                if(e.detail>=3){const ln=words[i].lineIdx;setSelIdxs(new Set(words.reduce((a,w,j)=>{if(w.lineIdx===ln)a.push(j);return a;},[]))); return;}
+                if(e.shiftKey&&dragSt!==null){expand(dragSt,i);return;}
+                setDragSt(i);setSelIdxs(p=>{const n=new Set(p);if(n.has(i)&&n.size===1)n.delete(i);else{n.clear();n.add(i);}return n;});
+              }}
+              onTouchStart={e=>{e.stopPropagation();const t=e.touches[0],i=hit(t.clientX,t.clientY);if(i<0)return;setDragSt(i);setDrag(true);setSelIdxs(new Set([i]));}}
+              onTouchMove={e=>{e.stopPropagation();if(!drag||dragSt===null)return;const i=hit(e.touches[0].clientX,e.touches[0].clientY);if(i>=0)expand(dragSt,i);}}
+              onTouchEnd={e=>{e.stopPropagation();setDrag(false);}}
+            >
+              {words.map((w,i)=>(
+                <div key={i} style={{position:"absolute",left:w.x0*scX,top:w.y0*scY,width:(w.x1-w.x0)*scX,height:(w.y1-w.y0)*scY,background:selIdxs.has(i)?"rgba(59,130,246,0.45)":"rgba(255,255,255,0.06)",border:selIdxs.has(i)?"1.5px solid rgba(96,165,250,0.8)":"1px solid rgba(255,255,255,0.08)",borderRadius:3,boxSizing:"border-box",pointerEvents:"none",transition:"background 0.08s"}}/>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+      {/* Toolbar */}
+      <div style={{position:"absolute",bottom:0,left:0,right:0,background:"rgba(10,10,18,0.96)",backdropFilter:"blur(20px)",borderTop:"1px solid rgba(255,255,255,0.10)",padding:"10px 12px max(env(safe-area-inset-bottom),10px)",zIndex:5}}>
+        {selIdxs.size>0&&<div style={{background:"rgba(255,255,255,0.07)",borderRadius:10,padding:"6px 11px",marginBottom:8,fontSize:12.5,color:"rgba(255,255,255,0.85)",lineHeight:1.5,maxHeight:48,overflowY:"auto",wordBreak:"break-word",userSelect:"text",WebkitUserSelect:"text"}}>{getText(selIdxs)}</div>}
+        <div style={{display:"flex",gap:7,flexWrap:"wrap",alignItems:"center"}}>
+          <Btn onClick={()=>setSelIdxs(new Set(words?.map((_,i)=>i)||[]))}>Select all</Btn>
+          {selIdxs.size>0&&<Btn primary onClick={async()=>{await navigator.clipboard.writeText(getText(selIdxs));showToast("\u2705 Copied!");}}>Copy ({selIdxs.size})</Btn>}
+          {!loading&&words?.length>0&&<Btn onClick={async()=>{await navigator.clipboard.writeText(getAllText());showToast("\u2705 All text copied!");}}>Copy all</Btn>}
+          {selIdxs.size>0&&<Btn muted onClick={()=>setSelIdxs(new Set())}>Clear</Btn>}
+          <Btn onClick={onClose} style={{marginLeft:"auto"}}>Done</Btn>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function SingleViewerMenu({ cur, onStartTextScan, onShare, onDownload, onCopyImg, onCopyLink, onSelect, onDelete, onMenuOpenChange }) {
   const [open, setOpen] = useState(false);
   const menuRef = useRef(null);
@@ -223,12 +344,18 @@ function GroupImageViewer({
   onTouchStart, onTouchMove, onTouchEnd, onWheel, onDoubleTap,
   onShare, onDownload, onDelete, onSelectFile, onCopy,
 }) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [ocrBusy, setOcrBusy]  = useState(false);
+  const [menuOpen,  setMenuOpen]  = useState(false);
+  const [scanUrl,   setScanUrl]   = useState(null);
   const overlayRef  = useRef(null);
   const menuRef     = useRef(null);
   const menuBtnRef  = useRef(null);
-  const cur = viewerImages[previewIdx];
+  const cur = viewerImages[previewIdx] || viewerImages[0];
+  if (!cur) return null;
+
+  const runViewerOCR = () => {
+    setMenuOpen(false);
+    setScanUrl(cur.fileUrl);
+  };
 
   // Close menu on outside click/touch WITHOUT closing the overlay itself
   useEffect(() => {
@@ -265,22 +392,7 @@ function GroupImageViewer({
     </svg>
   );
 
-  const runViewerOCR = async () => {
-    setMenuOpen(false);
-    setOcrBusy(true);
-    showToast("🔍 Extracting text…");
-    try {
-      const m = await import("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js");
-      const createWorker = m.createWorker || m.default?.createWorker;
-      const w = await createWorker("eng", 1, { errorHandler: () => {} });
-      const { data } = await w.recognize(cur.fileUrl);
-      await w.terminate();
-      const txt = (data.text || "").trim();
-      if (txt) { await navigator.clipboard.writeText(txt); showToast("✅ Text copied! " + txt.slice(0,30) + (txt.length>30?"…":"")); }
-      else showToast("⚠️ No text found in image");
-    } catch { showToast("❌ OCR failed — try a clearer image"); }
-    setOcrBusy(false);
-  };
+  
 
   const menuItems = [
     {
@@ -304,10 +416,8 @@ function GroupImageViewer({
       label: "Select", action: () => { setMenuOpen(false); onSelectFile && onSelectFile(cur); onClose(); }
     },
     {
-      icon: ocrBusy
-        ? <div style={{ width:17, height:17, borderRadius:"50%", border:"2px solid rgba(255,255,255,0.3)", borderTopColor:"#fff", animation:"spin 0.7s linear infinite" }}/>
-        : <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="12" y1="7" x2="12" y2="17"/></svg>,
-      label: ocrBusy ? "Extracting…" : "Extract text (OCR)", action: ocrBusy ? undefined : runViewerOCR
+      icon: <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="12" y1="7" x2="12" y2="17"/></svg>,
+      label: "Scan & select text", action: runViewerOCR,
     },
     {
       icon: <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#ef4444" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>,
@@ -329,12 +439,12 @@ function GroupImageViewer({
       style={{ flexDirection:"column", justifyContent:"center" }}
     >
       {/* Image */}
-      <div style={{ position:"relative", display:"flex", alignItems:"center", justifyContent:"center", width:"100%", height:"100%", overflow:"hidden" }}>
+      <div style={{ position:"relative", display:"flex", alignItems:"center", justifyContent:"center", width:"100%", height:"100%", overflow:"hidden", padding:"58px 0 10px" }}>
         <img
           src={cur.fileUrl} alt=""
           onClick={onDoubleTap}
           style={{
-            maxWidth:"92%", maxHeight:"82%", objectFit:"contain", borderRadius:8,
+            maxWidth:"92%", maxHeight:"90dvh", objectFit:"contain", borderRadius:8,
             transform: zoom > 1 ? `scale(${zoom})` : `translateX(${swiping ? swipeDelta : 0}px)`,
             transformOrigin: zoom > 1 ? `${zoomOrigin.x}% ${zoomOrigin.y}%` : "center center",
             transition: (swiping||zoom>1) ? "none" : "transform 0.22s cubic-bezier(.4,0,.2,1)",
@@ -379,7 +489,7 @@ function GroupImageViewer({
             zIndex:10, animation:"fadeIn 0.12s ease",
           }}
         >
-          {menuItems.map((item, i) => (
+          {menuItems.map((item, i) => item.hide ? null : (
             <div key={i}
               onClick={item.action}
               style={{
@@ -407,6 +517,20 @@ function GroupImageViewer({
         </button>
       )}
 
+      {/* Image counter — top center, minimal */}
+      {viewerImages.length > 1 && (
+        <div style={{
+          position:"absolute", top:22, left:"50%", transform:"translateX(-50%)",
+          background:"rgba(0,0,0,0.45)", backdropFilter:"blur(8px)",
+          border:"1px solid rgba(255,255,255,0.12)",
+          borderRadius:20, padding:"4px 12px",
+          color:"rgba(255,255,255,0.9)", fontSize:12, fontWeight:600,
+          pointerEvents:"none", zIndex:5,
+        }}>
+          {previewIdx + 1} / {viewerImages.length}
+        </div>
+      )}
+
       {/* Dot indicators */}
       {viewerImages.length > 1 && (
         <div style={{ display:"flex", gap:6, justifyContent:"center", position:"absolute", bottom:88, left:0, right:0 }}>
@@ -419,29 +543,14 @@ function GroupImageViewer({
         </div>
       )}
 
-      {/* File name + counter */}
-      <div style={{ position:"absolute", bottom:88, left:0, right:0, textAlign:"center", color:"rgba(255,255,255,0.75)", fontSize:12, fontWeight:600, pointerEvents:"none" }}>
-        {cur?.fileName || ""}
-        {viewerImages.length > 1 && <span style={{ marginLeft:8, opacity:0.6 }}>{previewIdx+1} / {viewerImages.length}</span>}
-      </div>
+      {scanUrl && <ScanOverlayModal imageUrl={scanUrl} onClose={() => setScanUrl(null)}/>}
 
-      {/* Bottom action bar */}
-      <div style={{ position:"absolute", bottom:20, left:0, right:0, display:"flex", justifyContent:"center", gap:10 }}>
-        <button className="img-dl" onClick={e => { e.stopPropagation(); onShare(cur); }} style={{ display:"flex", alignItems:"center", gap:7 }}>
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
-          Share
-        </button>
-        <button className="img-dl" onClick={async e => { e.stopPropagation(); showToast("⬇️ Downloading…"); try { await downloadFile(cur.fileUrl, cur.fileName||"image.jpg"); } catch { window.open(cur.fileUrl,"_blank"); } }} style={{ display:"flex", alignItems:"center", gap:7 }}>
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Download
-        </button>
-      </div>
     </div>
   );
 }
 
 // ── PC right-click context menu ───────────────────────────────────────────────
-function PcContextMenu({ x, y, res, onClose, onSelect, onEdit, onStar, onPin, onTag, onMove, onCopy, onCopyText, onCopyImg, onShare, onDownload, onDelete, onOpenLink, onCopyCaption }) {
+function PcContextMenu({ x, y, res, onClose, onSelect, onEdit, onStar, onPin, onTag, onMove, onCopy, onCopyText, onCopyImg, onShare, onDownload, onDelete, onOpenLink, onCopyCaption, onRename }) {
   const ref = useRef(null);
 
   useEffect(() => {
@@ -484,6 +593,7 @@ function PcContextMenu({ x, y, res, onClose, onSelect, onEdit, onStar, onPin, on
     <div ref={ref} className="pc-ctx-menu" style={{ left:x, top:y }} onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}>
       {item(<Ico polyline="9 11 12 14 22 4" path="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>, "Select", onSelect)}
       {(res.type==="text"||res.type==="link") && item(<Ico path="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" path2="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>, "Edit", onEdit)}
+      {(res.fileUrl||res.fileName) && item(<Ico path="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" path2="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>, "Rename file", onRename)}
       {sep()}
       {item(<Ico path="M5 19a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v1" path2="M12 12v6m3-3H9"/>, "Move to topic", onMove)}
       {item(<Ico rect={[9,9,13,13,2]} path="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>, "Copy to topic", onCopy)}
@@ -751,17 +861,33 @@ function GroupContextMenu({ x, y, items, onClose, onSelectAll, onShare, onDownlo
     </div>
   );
 
+  const Ico = ({ path, path2, polyline, line, circle, rect, polygon, stroke }) => (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none"
+      stroke={stroke||"currentColor"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      {path && <path d={path}/>}{path2 && <path d={path2}/>}
+      {polyline && <polyline points={polyline}/>}{line && <line x1={line[0]} y1={line[1]} x2={line[2]} y2={line[3]}/>}
+      {circle && <circle cx={circle[0]} cy={circle[1]} r={circle[2]}/>}
+      {polygon && <polygon points={polygon}/>}
+    </svg>
+  );
+  const row = (icon, label, action, danger=false) => (
+    <div className={`pc-ctx-row${danger?" pc-ctx-danger":""}`}
+      onMouseDown={e => { e.preventDefault(); e.stopPropagation(); action(); onClose(); }}>
+      <span className="pc-ctx-icon">{icon}</span>
+      <span className="pc-ctx-label">{label}</span>
+    </div>
+  );
   return (
-    <div ref={ref} className="pc-context-menu" style={{ left:x, top:y }} onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}>
-      {item("☑️", `Select all (${items.length})`, onSelectAll)}
-      <div className="pc-context-sep"/>
-      {item(isFav ? "💔" : "⭐", isFav ? "Remove favorite" : "Favorite all", onFavorite)}
-      {item("📂", "Move to topic", onMove)}
-      {item("📤", "Share all", onShare)}
-      {item("📥", "Download all", onDownloadAll)}
-      {onCopyCaption && item("💬", "Copy caption", onCopyCaption)}
-      <div className="pc-context-sep"/>
-      {item("🗑️", `Delete group (${items.length})`, onDelete, true)}
+    <div ref={ref} className="pc-ctx-menu" style={{ left:x, top:y }} onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}>
+      {row(<Ico polyline="9 11 12 14 22 4" path="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>, `Select all (${items.length})`, onSelectAll)}
+      <div className="pc-ctx-sep"/>
+      {row(<svg viewBox="0 0 24 24" width="15" height="15" fill={isFav?"#f59e0b":"none"} stroke={isFav?"#f59e0b":"currentColor"} strokeWidth="2" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>, isFav?"Remove favorites":"Favorite all", onFavorite)}
+      {row(<Ico path="M5 19a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v1" path2="M12 12v6m3-3H9"/>, "Move to topic", onMove)}
+      {row(<Ico circle={[18,5,3]} circle2={[6,12,3]} circle3={[18,19,3]}/>, "Share all", onShare)}
+      {row(<Ico path="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" polyline="7 10 12 15 17 10" line={[12,15,12,3]}/>, "Download all", onDownloadAll)}
+      {onCopyCaption && row(<Ico path="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>, "Copy caption", onCopyCaption)}
+      <div className="pc-ctx-sep"/>
+      {row(<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>, `Delete group (${items.length})`, onDelete, true)}
     </div>
   );
 }
@@ -788,17 +914,30 @@ function FileContextMenu({ x, y, file, onClose, onOpen, onDownload, onShare, onC
     </div>
   );
 
+  const Ico2 = ({ path, path2, polyline, line }) => (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      {path && <path d={path}/>}{path2 && <path d={path2}/>}
+      {polyline && <polyline points={polyline}/>}{line && <line x1={line[0]} y1={line[1]} x2={line[2]} y2={line[3]}/>}
+    </svg>
+  );
+  const row2 = (icon, label, action, danger=false) => (
+    <div className={`pc-ctx-row${danger?" pc-ctx-danger":""}`}
+      onMouseDown={e => { e.preventDefault(); e.stopPropagation(); action(); onClose(); }}>
+      <span className="pc-ctx-icon">{icon}</span>
+      <span className="pc-ctx-label">{label}</span>
+    </div>
+  );
   return (
-    <div ref={ref} className="pc-context-menu" style={{ left:x, top:y }} onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}>
-      {item("🔍", "Open", onOpen)}
-      {item("📥", "Download", onDownload)}
-      {item("📤", "Share", onShare)}
-      <div className="pc-context-sep"/>
-      {item(isFav ? "💔" : "⭐", isFav ? "Remove favorite" : "Favorite", onFavorite)}
-      {item("📂", "Move to topic", onMove)}
-      {item("✏️", "Rename", onRename)}
-      {item("📋", "Copy link", onCopy)}
-      <div className="pc-context-sep"/>
+    <div ref={ref} className="pc-ctx-menu" style={{ left:x, top:y }} onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}>
+      {row2(<Ico2 path="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>, "Open", onOpen)}
+      {row2(<Ico2 path="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" polyline="7 10 12 15 17 10" line={[12,15,12,3]}/>, "Download", onDownload)}
+      {row2(<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>, "Share", onShare)}
+      <div className="pc-ctx-sep"/>
+      {row2(<svg viewBox="0 0 24 24" width="15" height="15" fill={isFav?"#f59e0b":"none"} stroke={isFav?"#f59e0b":"currentColor"} strokeWidth="2" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>, isFav?"Remove favorite":"Favorite", onFavorite)}
+      {row2(<Ico2 path="M5 19a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v1" path2="M12 12v6m3-3H9"/>, "Move to topic", onMove)}
+      {row2(<Ico2 path="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" path2="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>, "Rename", onRename)}
+      {row2(<Ico2 path="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" path2="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>, "Copy link", onCopy)}
+      <div className="pc-ctx-sep"/>
       {item("🗑️", "Delete", onDelete, true)}
     </div>
   );
@@ -1552,21 +1691,99 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
   const [imgScale, setImgScale]     = useState(1);
   const [imgPan, setImgPan]         = useState({ x: 0, y: 0 });
   const [imgIdx, setImgIdx] = useState(0);
-  const [singleMenuOpen, setSingleMenuOpen] = useState(false); // tracks three-dot menu state
+  const [singleMenuOpen, setSingleMenuOpen] = useState(false);
+  const [scanUrl,        setScanUrl]        = useState(null); // for ScanOverlayModal
   const imgTouchRef                 = useRef({});
+  const bubbleRef                   = useRef(null);  // non-passive touch prevention
   const [editModal, setEditModal] = useState(false);
   const [editText, setEditText]   = useState("");
+  const [renameModal, setRenameModal] = useState(false);
+  const [renameTxt, setRenameTxt]    = useState("");
   const [tagModal, setTagModal]   = useState(false);
   const [ocrLoading, setOcrLoad] = useState(false);
   const [textScanMode, setTextScanMode] = useState(false);
-  const [textScanLoading, setTextScanLoading] = useState(false);
-  const [scannedWords, setScannedWords] = useState(null); // [{text,x0,y0,x1,y1,lineIdx}]
-  const [scannedImgNaturalSize, setScannedImgNaturalSize] = useState(null);
-  const [selectedWordIdxs, setSelectedWordIdxs] = useState(new Set()); // indices of selected words
-  const [dragStart, setDragStart]  = useState(null);  // word index where drag started
-  const [isDragging, setIsDragging] = useState(false);
-  const cropImgElRef  = useRef(null);
-  const scanOverlayRef = useRef(null);
+  const [scannedWords, setScannedWords] = useState(null);
+  const [scanScrollY, setScanScrollY] = useState(0);
+  const viewerRef = useRef(null); // for non-passive touch/wheel
+  const cropImgElRef = useRef(null);
+  // Viewer: non-passive wheel + touch so e.preventDefault() works
+  useEffect(() => {
+    const el = viewerRef.current;
+    if (!el || !imgPreview) return;
+
+    const onWheel = (e) => {
+      e.preventDefault();
+      if (textScanMode) {
+        setScanScrollY(s => Math.max(0, s + e.deltaY * 0.8));
+        return;
+      }
+      setImgScale(prev => {
+        const next = Math.min(Math.max(prev - e.deltaY * 0.003, 1), 5);
+        if (next === 1) setImgPan({ x:0, y:0 });
+        return next;
+      });
+    };
+
+    const onTouchStart = (e) => {
+      if (textScanMode) return;
+      const t = imgTouchRef.current;
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        t.pinchDist = Math.hypot(dx, dy); t.pinchScale = imgScale; t.lastTap = 0;
+      } else if (e.touches.length === 1) {
+        t.dragStart = { x: e.touches[0].clientX - imgPan.x, y: e.touches[0].clientY - imgPan.y };
+        t.swipeStartX = e.touches[0].clientX; t.swipeDx = 0; t.moved = false;
+        const now = Date.now();
+        if (now - (t.lastTap||0) < 300) {
+          e.preventDefault();
+          if (imgScale > 1) { setImgScale(1); setImgPan({x:0,y:0}); }
+          else { setImgScale(2.5); }
+          t.lastTap = 0;
+        } else { t.lastTap = now; }
+      }
+    };
+
+    const onTouchMove = (e) => {
+      if (textScanMode) return;
+      e.preventDefault();
+      const t = imgTouchRef.current;
+      if (e.touches.length === 1 && imgScale <= 1 && t.dragStart)
+        t.swipeDx = e.touches[0].clientX - (t.swipeStartX || e.touches[0].clientX);
+      if (e.touches.length === 2 && t.pinchDist) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const next = Math.min(Math.max(t.pinchScale*(Math.hypot(dx,dy)/t.pinchDist),1),5);
+        setImgScale(next); if (next===1) setImgPan({x:0,y:0});
+      } else if (e.touches.length === 1 && imgScale > 1 && t.dragStart) {
+        t.moved = true;
+        setImgPan({ x: e.touches[0].clientX-t.dragStart.x, y: e.touches[0].clientY-t.dragStart.y });
+      }
+    };
+
+    const onTouchEnd = (e) => {
+      if (textScanMode) return;
+      const t = imgTouchRef.current;
+      if (e.touches.length === 0 && imgScale <= 1 && t.swipeDx !== undefined) {
+        if (t.swipeDx < -60 && imgIdx < allImages.length-1) { setImgIdx(i=>i+1); setImgScale(1); setImgPan({x:0,y:0}); }
+        else if (t.swipeDx > 60 && imgIdx > 0)              { setImgIdx(i=>i-1); setImgScale(1); setImgPan({x:0,y:0}); }
+      }
+      t.pinchDist = null; t.moved = false; t.swipeDx = undefined;
+    };
+
+    const np = { passive: false };
+    el.addEventListener("wheel",      onWheel,      np);
+    el.addEventListener("touchstart", onTouchStart, np);
+    el.addEventListener("touchmove",  onTouchMove,  np);
+    el.addEventListener("touchend",   onTouchEnd,   { passive: true });
+    return () => {
+      el.removeEventListener("wheel",      onWheel,      np);
+      el.removeEventListener("touchstart", onTouchStart, np);
+      el.removeEventListener("touchmove",  onTouchMove,  np);
+      el.removeEventListener("touchend",   onTouchEnd,   { passive: true });
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [imgPreview, imgScale, imgPan.x, imgPan.y, imgIdx, allImages.length]);
   const [moveModal, setMoveModal] = useState(false);   // Fix #9: Move resource
   const [copyModal, setCopyModal] = useState(false);   // Fix #10: Copy resource
   const [swipeX, setSwipeX]      = useState(0);
@@ -1578,177 +1795,10 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
 
   // Full-image OCR that also keeps per-word positions, so we can lay a selectable
   // text layer over the image afterward (Google-Lens-style select & copy).
-  const runOCR = async () => {
+  const runOCR = () => {
     setShowMenu(false);
-    setOcrLoad(true);
-
-    if (!navigator.onLine) {
-      showToast("❌ OCR needs an internet connection — you appear to be offline");
-      setOcrLoad(false);
-      return;
-    }
-
-    showToast("🔍 Loading OCR engine...");
-    let worker = null;
-    try {
-      const tesseractModule = await import("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js");
-      const createWorker = tesseractModule.createWorker || tesseractModule.default?.createWorker;
-      if (typeof createWorker !== "function") {
-        throw new Error("Tesseract.js failed to load correctly from CDN");
-      }
-      worker = await createWorker("eng", 1, {
-        errorHandler: (err) => console.warn("Tesseract worker warning:", err),
-      });
-      showToast("🔍 Extracting text...");
-      const { data } = await worker.recognize(res.fileUrl);
-      const extracted = (data.text || "").trim();
-      if (extracted) {
-        await navigator.clipboard.writeText(extracted);
-        await updateDoc(doc(db,"users",uid,"topics",topicId,"resources",res.id), {
-          ocrText: extracted.slice(0, 2000),
-        });
-        showToast("✅ Text copied! " + extracted.slice(0,30) + (extracted.length>30?"...":""));
-      } else {
-        showToast("⚠️ No text found in image");
-      }
-    } catch(e) {
-      console.error("OCR failed:", e);
-      const msg = String(e?.message || e || "");
-      if (msg.includes("fetch") || msg.includes("Network") || msg.includes("Failed to load")) {
-        showToast("❌ OCR engine failed to load — check your internet connection and try again");
-      } else {
-        showToast("❌ OCR failed — try a clearer image or try again");
-      }
-    } finally {
-      if (worker) { try { await worker.terminate(); } catch {} }
-      setOcrLoad(false);
-    }
-  };
-
-  // ── Google Lens–style: OCR → word boxes → tap/drag to select ────────────────
-  const startTextScan = async () => {
-    setImgPreview(true);
-    setTextScanMode(true);
-    setScannedWords(null);
-    setSelectedWordIdxs(new Set());
-    setIsDragging(false);
-    setTextScanLoading(true);
-
-    if (!navigator.onLine) {
-      showToast("❌ Text scan needs internet connection");
-      setTextScanLoading(false);
-      return;
-    }
-
-    let worker = null;
-    try {
-      showToast("🔍 Scanning text…");
-      const tesseractModule = await import("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js");
-      const createWorker = tesseractModule.createWorker || tesseractModule.default?.createWorker;
-      if (typeof createWorker !== "function") throw new Error("Tesseract load failed");
-
-      // Try Bengali + English for better coverage on BD university docs
-      worker = await createWorker(["ben", "eng"], 1, {
-        errorHandler: (err) => console.warn("Tesseract:", err),
-      });
-
-      const targetUrl = (allImages[imgIdx] || res).fileUrl;
-      const { data } = await worker.recognize(targetUrl);
-
-      // Group words into lines by their vertical centre
-      const rawWords = (data.words || []).filter(w => w.text?.trim());
-      // Assign lineIdx: words whose vertical centres are within 60% of avg line height
-      // are considered the same line — this gives proper reading-order grouping
-      const avgH = rawWords.length
-        ? rawWords.reduce((s, w) => s + (w.bbox.y1 - w.bbox.y0), 0) / rawWords.length
-        : 20;
-      const lineThresh = avgH * 0.6;
-
-      let lineIdx = 0;
-      let prevMidY = rawWords[0] ? (rawWords[0].bbox.y0 + rawWords[0].bbox.y1) / 2 : 0;
-
-      const words = rawWords.map((w, i) => {
-        const midY = (w.bbox.y0 + w.bbox.y1) / 2;
-        if (i > 0 && Math.abs(midY - prevMidY) > lineThresh) lineIdx++;
-        prevMidY = midY;
-        return {
-          text: w.text,
-          x0: w.bbox.x0, y0: w.bbox.y0,
-          x1: w.bbox.x1, y1: w.bbox.y1,
-          lineIdx,
-          conf: w.confidence || 0,
-        };
-      });
-
-      // Natural size for accurate scaling
-      const naturalSize = await new Promise(resolve => {
-        const probe = new Image();
-        probe.onload = () => resolve({ w: probe.naturalWidth, h: probe.naturalHeight });
-        probe.onerror = () => resolve({ w: 1000, h: 1000 });
-        probe.src = targetUrl;
-        setTimeout(() => resolve({ w: 1000, h: 1000 }), 5000);
-      });
-
-      setScannedWords(words);
-      setScannedImgNaturalSize(naturalSize);
-
-      if (words.length === 0) showToast("⚠️ No text found in this image");
-      else showToast(`✅ ${words.length} words found — tap or drag to select`);
-    } catch (e) {
-      console.error("Text scan failed:", e);
-      showToast("❌ Scan failed — try again");
-      setTextScanMode(false);
-    } finally {
-      if (worker) { try { await worker.terminate(); } catch {} }
-      setTextScanLoading(false);
-    }
-  };
-
-  // Build formatted text from selected word indices (line-aware)
-  const getSelectedText = (indices) => {
-    if (!scannedWords || indices.size === 0) return "";
-    const selected = [...indices].sort((a, b) => a - b).map(i => scannedWords[i]);
-    // Group by lineIdx, join words within line by space, join lines by newline
-    const lines = {};
-    selected.forEach(w => {
-      if (!lines[w.lineIdx]) lines[w.lineIdx] = [];
-      lines[w.lineIdx].push(w.text);
-    });
-    return Object.keys(lines).sort((a,b) => +a - +b)
-      .map(l => lines[l].join(" "))
-      .join("\n");
-  };
-
-  const getAllTextFormatted = () => {
-    if (!scannedWords) return "";
-    const lines = {};
-    scannedWords.forEach(w => {
-      if (!lines[w.lineIdx]) lines[w.lineIdx] = [];
-      lines[w.lineIdx].push(w.text);
-    });
-    return Object.keys(lines).sort((a,b) => +a - +b)
-      .map(l => lines[l].join(" "))
-      .join("\n");
-  };
-
-  // Hit-test: which word index is at rendered position (rx, ry)?
-  const wordAtPoint = (rx, ry) => {
-    if (!scannedWords || !scannedImgNaturalSize || !cropImgElRef.current) return -1;
-    const el = cropImgElRef.current;
-    const scaleX = el.clientWidth  / scannedImgNaturalSize.w;
-    const scaleY = el.clientHeight / scannedImgNaturalSize.h;
-    const PAD = 6;
-    return scannedWords.findIndex(w =>
-      rx >= w.x0 * scaleX - PAD && rx <= w.x1 * scaleX + PAD &&
-      ry >= w.y0 * scaleY - PAD && ry <= w.y1 * scaleY + PAD
-    );
-  };
-
-  // Expand selection: from dragStart to current idx (inclusive range)
-  const expandSelection = (startIdx, endIdx) => {
-    const lo = Math.min(startIdx, endIdx);
-    const hi = Math.max(startIdx, endIdx);
-    setSelectedWordIdxs(new Set(Array.from({ length: hi - lo + 1 }, (_, i) => lo + i)));
+    const url = (allImages[imgIdx]||res).fileUrl || res.fileUrl;
+    setScanUrl(url);
   };
 
 
@@ -1777,6 +1827,68 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
     if (dx < -10) { setSwiping(true); setSwipeX(Math.max(dx, -80)); }
     else if (dx > 0 && swiping) { setSwipeX(0); setSwiping(false); }
   };
+
+  // Non-passive contextmenu + long-press guard.
+  // KEY INSIGHT: We must NOT call e.preventDefault() on touchstart itself —
+  // that would block all child onClick handlers (image tap, link open, etc.).
+  // Instead, we use a timer: after 500ms we know it's a long-press, then we
+  // clear selection on touchend. The React onTouchStart (startPress) still
+  // sets our own timer for the menu — we just manage the "prevent synthetic
+  // click after long-press" logic here separately.
+  useEffect(() => {
+    const el = bubbleRef.current;
+    if (!el) return;
+
+    let longFired = false;
+    let longTimer = null;
+
+    const onTouchStartNP = (e) => {
+      if (e.touches.length !== 1) return;
+      longFired = false;
+      longTimer = setTimeout(() => {
+        longFired = true;
+        window.getSelection()?.removeAllRanges();
+      }, 480); // just under our 500ms press timer
+    };
+    const onTouchEndNP = (e) => {
+      clearTimeout(longTimer);
+      if (longFired) {
+        // Suppress the synthetic click that follows touchend after long-press
+        e.preventDefault();
+        longFired = false;
+      }
+    };
+    const onTouchCancelNP = () => {
+      clearTimeout(longTimer);
+      longFired = false;
+    };
+    const onCtxMenu = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (selectionMode) { onSelect(res.id); return; }
+      const isPC = window.innerWidth >= 768;
+      if (isPC) setPcMenu({ x: e.clientX, y: e.clientY });
+      else setShowMenu(true);
+    };
+
+    el.addEventListener("touchstart",  onTouchStartNP,  { passive: true  });
+    el.addEventListener("touchend",    onTouchEndNP,    { passive: false });
+    el.addEventListener("touchcancel", onTouchCancelNP, { passive: true  });
+    el.addEventListener("contextmenu", onCtxMenu,       { passive: false });
+    return () => {
+      clearTimeout(longTimer);
+      el.removeEventListener("touchstart",  onTouchStartNP,  { passive: true  });
+      el.removeEventListener("touchend",    onTouchEndNP,    { passive: false });
+      el.removeEventListener("touchcancel", onTouchCancelNP, { passive: true  });
+      el.removeEventListener("contextmenu", onCtxMenu,       { passive: false });
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectionMode, res.id]);
+
+  // After menu closes, clear any stray browser selection that crept in
+  useEffect(() => {
+    if (!showMenu) window.getSelection()?.removeAllRanges();
+  }, [showMenu]);
 
   const endSwipe = () => {
     clearTimeout(pressTimer.current);
@@ -2011,24 +2123,19 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
           maxWidth:"100%",
         }}
         onClick={handleClick}
-        onContextMenu={e=>{
-          e.preventDefault();
-          e.stopPropagation(); // Fix #4: Stop browser from doing anything else
-          if (selectionMode) { onSelect(res.id); return; }
-          const isPC = window.innerWidth >= 768;
-          if (isPC) setPcMenu({ x: e.clientX, y: e.clientY });
-          else setShowMenu(true);
-        }}
+        ref={bubbleRef}
         onTouchStart={startPress}
         onTouchMove={onTouchMoveSwipe}
         onTouchEnd={endSwipe}
         onTouchCancel={endPress}
-        // Fix #4: Prevent callout and selection on touch
         style={{
           ...(isSelected?{outline:"2px solid var(--green)",outlineOffset:2,background:"var(--green-bg)"}:{}),
           transform: swiping ? `translateX(${swipeX}px)` : "translateX(0)",
           transition: swiping ? "none" : "transform 0.25s cubic-bezier(.4,0,.2,1)",
           maxWidth:"100%",
+          WebkitTouchCallout:"none",
+          WebkitUserSelect:"none",
+          userSelect:"none",
         }}
       >
         {isSelected && (
@@ -2153,15 +2260,9 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
                     <span className="as-label">Copy image link</span>
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
                   </div>
-                  {/* OCR */}
-                  <div className="as-row" onClick={runOCR} style={{opacity:ocrLoading?0.5:1}}>
+                  {/* Scan & select text (combines OCR + word selection) */}
+                  <div className="as-row" onClick={()=>{setShowMenu(false);setScanUrl(res.fileUrl);}}>
                     <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="12" y1="7" x2="12" y2="17"/></svg></span>
-                    <span className="as-label">{ocrLoading?"Extracting text…":"Extract text (OCR)"}</span>
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
-                  </div>
-                  {/* Scan & select text */}
-                  <div className="as-row" onClick={()=>{setShowMenu(false);startTextScan();}}>
-                    <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg></span>
                     <span className="as-label">Scan &amp; select text</span>
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
                   </div>
@@ -2204,6 +2305,14 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
                 </div>
               )}
+              {/* Rename */}
+              {(res.fileUrl||res.fileName) && (
+                <div className="as-row" onClick={()=>{ setRenameTxt(res.fileName||""); setRenameModal(true); setShowMenu(false); }}>
+                  <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></span>
+                  <span className="as-label">Rename file</span>
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
+                </div>
+              )}
               {/* Delete */}
               <div className="as-row as-row-danger" onClick={()=>{onDelete([res.id]);setShowMenu(false);}}>
                 <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg></span>
@@ -2220,85 +2329,15 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
         <div
           className="img-overlay"
           id="img-overlay-single"
-          ref={el => {
-            if (el) {
-              el._wheelHandler = el._wheelHandler || ((e) => {
-                e.preventDefault();
-                setImgScale(prev => {
-                  const next = Math.min(Math.max(prev - e.deltaY * 0.003, 1), 5);
-                  if (next === 1) setImgPan({ x: 0, y: 0 });
-                  return next;
-                });
-              });
-              el.addEventListener("wheel", el._wheelHandler, { passive: false });
-            }
-          }}
+          ref={viewerRef}
           onClick={e => {
             // If three-dot menu open, just close it — don't close the viewer
             if (singleMenuOpen) { setSingleMenuOpen(false); return; }
             if (imgScale <= 1) { setImgPreview(false); setImgScale(1); setImgPan({ x:0, y:0 }); }
           }}
-          onTouchStart={e => {
-            const t = imgTouchRef.current;
-            if (e.touches.length === 2) {
-              const dx = e.touches[0].clientX - e.touches[1].clientX;
-              const dy = e.touches[0].clientY - e.touches[1].clientY;
-              t.pinchDist = Math.hypot(dx, dy);
-              t.pinchScale = imgScale;
-              t.lastTap = 0;
-            } else if (e.touches.length === 1) {
-              t.dragStart = { x: e.touches[0].clientX - imgPan.x, y: e.touches[0].clientY - imgPan.y };
-              t.swipeStartX = e.touches[0].clientX;
-              t.swipeDx = 0;
-              t.moved = false;
-              // double tap
-              const now = Date.now();
-              if (now - (t.lastTap || 0) < 300) {
-                e.preventDefault();
-                if (imgScale > 1) { setImgScale(1); setImgPan({ x:0, y:0 }); }
-                else { setImgScale(2.5); }
-                t.lastTap = 0;
-              } else {
-                t.lastTap = now;
-              }
-            }
-          }}
-          onTouchMove={e => {
-            e.preventDefault();
-            const t = imgTouchRef.current;
-            if (e.touches.length === 1 && imgScale <= 1 && t.dragStart) {
-              t.swipeDx = e.touches[0].clientX - (t.swipeStartX || e.touches[0].clientX);
-            }
-            if (e.touches.length === 2 && t.pinchDist) {
-              const dx = e.touches[0].clientX - e.touches[1].clientX;
-              const dy = e.touches[0].clientY - e.touches[1].clientY;
-              const dist = Math.hypot(dx, dy);
-              const next = Math.min(Math.max(t.pinchScale * (dist / t.pinchDist), 1), 5);
-              setImgScale(next);
-              if (next === 1) setImgPan({ x:0, y:0 });
-            } else if (e.touches.length === 1 && imgScale > 1 && t.dragStart) {
-              t.moved = true;
-              setImgPan({
-                x: e.touches[0].clientX - t.dragStart.x,
-                y: e.touches[0].clientY - t.dragStart.y,
-              });
-            }
-          }}
-          onTouchEnd={e => {
-            const t = imgTouchRef.current;
-            if (e.touches.length === 0 && imgScale <= 1 && t.swipeDx !== undefined) {
-              if (t.swipeDx < -60 && imgIdx < allImages.length - 1) {
-                setImgIdx(i => i + 1); setImgScale(1); setImgPan({x:0,y:0});
-              } else if (t.swipeDx > 60 && imgIdx > 0) {
-                setImgIdx(i => i - 1); setImgScale(1); setImgPan({x:0,y:0});
-              } else if (!t.moved && imgScale <= 1) {
-                // single tap = close
-              }
-            }
-            t.pinchDist = null; t.moved = false; t.swipeDx = undefined;
-          }}
-          style={{ touchAction: "none" }}
+          style={{ touchAction: "none", alignItems: "center", justifyContent: "center", overflow: "hidden" }}
         >
+          <div style={{ display:"flex", alignItems:"center", justifyContent:"center", width:"100%", flex:1, overflow:"hidden", position:"relative" }}>
           {(allImages[imgIdx]||res).type === "video" ? (
             <video
               key={(allImages[imgIdx]||res).fileUrl}
@@ -2306,7 +2345,7 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
               controls
               autoPlay
               style={{
-                maxWidth:"92%", maxHeight:"82%",
+                maxWidth:"92%", maxHeight:"90dvh",
                 objectFit:"contain", borderRadius:8, outline:"none",
                 background:"#000",
               }}
@@ -2318,277 +2357,21 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
             src={(allImages[imgIdx]||res).fileUrl} alt=""
             onClick={e => e.stopPropagation()}
             style={{
-              maxWidth: "92%", maxHeight: "82%",
+              maxWidth: "92%",
+              maxHeight: "90dvh",
               objectFit: "contain", borderRadius: 6,
-              transform: textScanMode ? "none" : `scale(${imgScale}) translate(${imgPan.x / imgScale}px, ${imgPan.y / imgScale}px)`,
+              transform: `scale(${imgScale}) translate(${imgPan.x / imgScale}px, ${imgPan.y / imgScale}px)`,
               transition: imgTouchRef.current.pinchDist ? "none" : "transform 0.2s cubic-bezier(.4,0,.2,1)",
               userSelect: "none", WebkitUserSelect: "none",
-              cursor: textScanMode ? "text" : (imgScale > 1 ? "grab" : "zoom-in"),
+              cursor: imgScale > 1 ? "grab" : "zoom-in",
             }}
           />
           )}
+          </div>
 
           {/* ── Google Lens–style text selection overlay ── */}
-          {textScanMode && (
-            <div
-              ref={scanOverlayRef}
-              style={{
-                position:"absolute", inset:0,
-                display:"flex", alignItems:"center", justifyContent:"center",
-                zIndex:5, touchAction:"none",
-              }}
-              onClick={e => e.stopPropagation()}
-            >
-              {textScanLoading && (
-                <div style={{ color:"#fff", fontSize:14, fontWeight:600,
-                  background:"rgba(0,0,0,0.55)", padding:"12px 22px",
-                  borderRadius:24, display:"flex", alignItems:"center", gap:10 }}>
-                  <div style={{ width:16, height:16, borderRadius:"50%",
-                    border:"2px solid rgba(255,255,255,0.3)", borderTopColor:"#fff",
-                    animation:"spin 0.7s linear infinite" }}/>
-                  Scanning…
-                </div>
-              )}
 
-              {!textScanLoading && scannedWords && cropImgElRef.current && scannedImgNaturalSize && (() => {
-                const imgEl = cropImgElRef.current;
-                const renderedW = imgEl.clientWidth;
-                const renderedH = imgEl.clientHeight;
-                const scaleX = renderedW / scannedImgNaturalSize.w;
-                const scaleY = renderedH / scannedImgNaturalSize.h;
-
-                // Position overlay exactly over the rendered img element
-                const imgRect = imgEl.getBoundingClientRect();
-                const overlayRect = scanOverlayRef.current?.getBoundingClientRect();
-                const offsetX = overlayRect ? imgRect.left - overlayRect.left : 0;
-                const offsetY = overlayRect ? imgRect.top  - overlayRect.top  : 0;
-
-                const pointerAtXY = (clientX, clientY) => {
-                  if (!overlayRect) return -1;
-                  const rx = clientX - overlayRect.left - offsetX;
-                  const ry = clientY - overlayRect.top  - offsetY;
-                  return wordAtPoint(rx, ry);
-                };
-
-                return (
-                  <div
-                    style={{
-                      position:"absolute",
-                      left: offsetX, top: offsetY,
-                      width: renderedW, height: renderedH,
-                      cursor:"text",
-                    }}
-                    // Touch: tap = single word, double-tap = line, drag = range
-                    onTouchStart={e => {
-                      e.stopPropagation();
-                      const t = e.touches[0];
-                      const idx = pointerAtXY(t.clientX, t.clientY);
-                      if (idx < 0) return;
-
-                      const now = Date.now();
-                      const last = scanOverlayRef.current?._lastTap || 0;
-                      const lastIdx = scanOverlayRef.current?._lastTapIdx ?? -1;
-                      if (scanOverlayRef.current) {
-                        scanOverlayRef.current._lastTap = now;
-                        scanOverlayRef.current._lastTapIdx = idx;
-                      }
-
-                      // Double-tap same word → select whole line
-                      if (now - last < 320 && lastIdx === idx) {
-                        const lineIdx = scannedWords[idx].lineIdx;
-                        const lineWords = new Set(
-                          scannedWords.map((w, i) => w.lineIdx === lineIdx ? i : -1).filter(i => i >= 0)
-                        );
-                        setSelectedWordIdxs(lineWords);
-                        setIsDragging(false);
-                        return;
-                      }
-
-                      setDragStart(idx);
-                      setIsDragging(true);
-                      setSelectedWordIdxs(new Set([idx]));
-                    }}
-                    // Touch: drag to select range; double-tap = select whole line
-                    onTouchStart={e => {
-                      e.stopPropagation();
-                      const t = e.touches[0];
-                      const idx = pointerAtXY(t.clientX, t.clientY);
-                      if (idx < 0) return;
-
-                      // Double-tap detection for line select
-                      const now = Date.now();
-                      const last = scanOverlayRef.current?._lastTap || 0;
-                      const lastIdx = scanOverlayRef.current?._lastTapIdx ?? -1;
-                      if (now - last < 300 && lastIdx === idx) {
-                        // Double-tap → select whole line
-                        const lineIdx = scannedWords[idx].lineIdx;
-                        const lineWords = new Set(
-                          scannedWords.reduce((acc, w, i) => { if (w.lineIdx === lineIdx) acc.push(i); return acc; }, [])
-                        );
-                        setSelectedWordIdxs(lineWords);
-                        setDragStart(idx);
-                        if (scanOverlayRef.current) { scanOverlayRef.current._lastTap = 0; scanOverlayRef.current._lastTapIdx = -1; }
-                        return;
-                      }
-                      if (scanOverlayRef.current) { scanOverlayRef.current._lastTap = now; scanOverlayRef.current._lastTapIdx = idx; }
-
-                      setDragStart(idx);
-                      setIsDragging(true);
-                      setSelectedWordIdxs(new Set([idx]));
-                    }}
-                    onTouchMove={e => {
-                      e.stopPropagation();
-                      if (!isDragging || dragStart === null) return;
-                      const t = e.touches[0];
-                      const idx = pointerAtXY(t.clientX, t.clientY);
-                      if (idx >= 0) expandSelection(dragStart, idx);
-                    }}
-                    onTouchEnd={e => { e.stopPropagation(); setIsDragging(false); }}
-
-                    // onClick handles: single click, shift+click (range), triple-click (line)
-                    onClick={e => {
-                      e.stopPropagation();
-                      e.preventDefault();
-                      const idx = pointerAtXY(e.clientX, e.clientY);
-                      if (idx < 0) return;
-
-                      // Triple-click (e.detail === 3) → select whole line
-                      if (e.detail >= 3) {
-                        const lineIdx = scannedWords[idx].lineIdx;
-                        const lineWords = new Set(
-                          scannedWords.reduce((acc, w, i) => {
-                            if (w.lineIdx === lineIdx) acc.push(i);
-                            return acc;
-                          }, [])
-                        );
-                        setSelectedWordIdxs(lineWords);
-                        setDragStart(idx);
-                        return;
-                      }
-
-                      // Shift+click → extend range from last anchor
-                      if (e.shiftKey && dragStart !== null) {
-                        expandSelection(dragStart, idx);
-                        return;
-                      }
-
-                      // Single click → toggle word, set new anchor
-                      setDragStart(idx);
-                      setSelectedWordIdxs(prev => {
-                        const next = new Set(prev);
-                        if (next.has(idx) && next.size === 1) next.delete(idx);
-                        else { next.clear(); next.add(idx); }
-                        return next;
-                      });
-                    }}
-
-                    // Drag with mouse held down
-                    onMouseDown={e => {
-                      e.stopPropagation();
-                      const idx = pointerAtXY(e.clientX, e.clientY);
-                      if (idx >= 0) { setDragStart(idx); setIsDragging(true); }
-                    }}
-                    onMouseMove={e => {
-                      if (!isDragging || dragStart === null) return;
-                      const idx = pointerAtXY(e.clientX, e.clientY);
-                      if (idx >= 0) expandSelection(dragStart, idx);
-                    }}
-                    onMouseUp={() => setIsDragging(false)}
-                  >
-                    {scannedWords.map((w, i) => {
-                      const isSel = selectedWordIdxs.has(i);
-                      return (
-                        <div key={i} style={{
-                          position:"absolute",
-                          left:  w.x0 * scaleX,
-                          top:   w.y0 * scaleY,
-                          width: (w.x1 - w.x0) * scaleX,
-                          height:(w.y1 - w.y0) * scaleY,
-                          background: isSel
-                            ? "rgba(59,130,246,0.45)"
-                            : "rgba(255,255,255,0.08)",
-                          border: isSel
-                            ? "1.5px solid rgba(96,165,250,0.8)"
-                            : "1px solid rgba(255,255,255,0.10)",
-                          borderRadius: 3,
-                          boxSizing:"border-box",
-                          transition:"background 0.08s, border-color 0.08s",
-                          pointerEvents:"none",   // let parent div handle events
-                        }}/>
-                      );
-                    })}
-                  </div>
-                );
-              })()}
-            </div>
-          )}
-
-          {/* ── Text-scan toolbar ── */}
-          {textScanMode ? (
-            <div style={{
-              position:"absolute", bottom:0, left:0, right:0,
-              background:"rgba(10,10,18,0.92)", backdropFilter:"blur(16px)",
-              borderTop:"1px solid rgba(255,255,255,0.10)",
-              padding:"12px 16px max(env(safe-area-inset-bottom),14px)",
-              zIndex:6,
-            }}>
-              {/* Selected text preview */}
-              {selectedWordIdxs.size > 0 && (
-                <div style={{
-                  background:"rgba(255,255,255,0.07)", borderRadius:10,
-                  padding:"8px 12px", marginBottom:10,
-                  fontSize:13, color:"rgba(255,255,255,0.85)",
-                  lineHeight:1.5, maxHeight:64, overflowY:"auto",
-                  wordBreak:"break-word", userSelect:"text", WebkitUserSelect:"text",
-                }}>
-                  {getSelectedText(selectedWordIdxs)}
-                </div>
-              )}
-              <div style={{ display:"flex", gap:8, justifyContent:"center", flexWrap:"wrap" }}>
-                {/* Select All */}
-                <button onClick={e => {
-                  e.stopPropagation();
-                  setSelectedWordIdxs(new Set(scannedWords?.map((_,i) => i) || []));
-                }} style={{ padding:"9px 16px", borderRadius:20, border:"1px solid rgba(255,255,255,0.2)", background:"rgba(255,255,255,0.10)", color:"#fff", fontSize:13, fontWeight:600, cursor:"pointer" }}>
-                  Select all
-                </button>
-                {/* Copy Selected */}
-                {selectedWordIdxs.size > 0 && (
-                  <button onClick={async e => {
-                    e.stopPropagation();
-                    const txt = getSelectedText(selectedWordIdxs);
-                    await navigator.clipboard.writeText(txt);
-                    showToast("✅ Copied: " + txt.slice(0,40) + (txt.length>40?"…":""));
-                  }} style={{ padding:"9px 16px", borderRadius:20, border:"none", background:"var(--green)", color:"#fff", fontSize:13, fontWeight:700, cursor:"pointer" }}>
-                    Copy selected ({selectedWordIdxs.size})
-                  </button>
-                )}
-                {/* Copy All formatted */}
-                {!textScanLoading && scannedWords?.length > 0 && (
-                  <button onClick={async e => {
-                    e.stopPropagation();
-                    const txt = getAllTextFormatted();
-                    await navigator.clipboard.writeText(txt);
-                    showToast("✅ All text copied!");
-                  }} style={{ padding:"9px 16px", borderRadius:20, border:"1px solid rgba(255,255,255,0.2)", background:"rgba(255,255,255,0.07)", color:"#fff", fontSize:13, fontWeight:600, cursor:"pointer" }}>
-                    Copy all
-                  </button>
-                )}
-                {/* Clear selection */}
-                {selectedWordIdxs.size > 0 && (
-                  <button onClick={e => { e.stopPropagation(); setSelectedWordIdxs(new Set()); }}
-                    style={{ padding:"9px 16px", borderRadius:20, border:"1px solid rgba(255,255,255,0.15)", background:"transparent", color:"rgba(255,255,255,0.6)", fontSize:13, cursor:"pointer" }}>
-                    Clear
-                  </button>
-                )}
-                {/* Done */}
-                <button onClick={e => { e.stopPropagation(); setTextScanMode(false); setScannedWords(null); setSelectedWordIdxs(new Set()); }}
-                  style={{ padding:"9px 16px", borderRadius:20, border:"1px solid rgba(255,255,255,0.15)", background:"transparent", color:"rgba(255,255,255,0.7)", fontSize:13, fontWeight:600, cursor:"pointer" }}>
-                  Done
-                </button>
-              </div>
-            </div>
-          ) : (
+          {(
             <>
               {/* Close button top-left */}
               <button onClick={() => { setImgPreview(false); setImgScale(1); setImgPan({ x:0, y:0 }); setTextScanMode(false); setScannedWords(null); }}
@@ -2598,7 +2381,7 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
               {/* Three-dot menu top-right */}
               <SingleViewerMenu
                 cur={allImages[imgIdx]||res}
-                onStartTextScan={() => startTextScan()}
+                onStartTextScan={() => setScanUrl((allImages[imgIdx]||res).fileUrl || res.fileUrl)}
                 onShare={() => shareResource()}
                 onDownload={async () => { showToast("⬇️ Downloading…"); try { await downloadFile((allImages[imgIdx]||res).fileUrl, (allImages[imgIdx]||res).fileName||"image.jpg"); } catch { window.open((allImages[imgIdx]||res).fileUrl,"_blank"); } }}
                 onCopyImg={async () => { const ok = await copyImageToClipboard((allImages[imgIdx]||res).fileUrl); showToast(ok?"✅ Image copied!":"🔗 URL copied"); }}
@@ -2609,14 +2392,27 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
               />
             </>
           )}
-          {imgScale > 1 && !textScanMode && (
+          {imgScale > 1 && (
             <button onClick={e => { e.stopPropagation(); setImgScale(1); setImgPan({ x:0, y:0 }); }}
               style={{ position:"absolute", top:70, left:16, background:"rgba(255,255,255,0.14)", border:"1px solid rgba(255,255,255,0.22)", borderRadius:20, color:"#fff", fontSize:12, fontWeight:700, padding:"5px 13px", cursor:"pointer" }}>
               {imgScale.toFixed(1)}× · Reset
             </button>
           )}
-          {allImages.length > 1 && !textScanMode && (
-            <div style={{ position:"absolute", bottom:88, left:0, right:0, display:"flex", gap:6, justifyContent:"center" }}>
+          {/* Top counter pill */}
+          {allImages.length > 1 && (
+            <div style={{
+              position:"absolute", top:22, left:"50%", transform:"translateX(-50%)",
+              background:"rgba(0,0,0,0.45)", backdropFilter:"blur(8px)",
+              border:"1px solid rgba(255,255,255,0.12)",
+              borderRadius:20, padding:"4px 12px",
+              color:"rgba(255,255,255,0.9)", fontSize:12, fontWeight:600,
+              pointerEvents:"none", zIndex:5,
+            }}>
+              {imgIdx + 1} / {allImages.length}
+            </div>
+          )}
+          {allImages.length > 1 && (
+            <div style={{ position:"absolute", bottom:72, left:0, right:0, display:"flex", gap:6, justifyContent:"center" }}>
               {allImages.map((_, i) => (
                 <div key={i} onClick={e => { e.stopPropagation(); setImgIdx(i); setImgScale(1); setImgPan({x:0,y:0}); }}
                   style={{ width:i===imgIdx?20:7, height:7, borderRadius:4, cursor:"pointer",
@@ -2625,18 +2421,7 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
               ))}
             </div>
           )}
-          {!textScanMode && (
-            <div style={{ position:"absolute", bottom:20, left:0, right:0, display:"flex", justifyContent:"center", gap:10 }}>
-              <button className="img-dl" onClick={e => { e.stopPropagation(); shareResource(); }} style={{ display:"flex", alignItems:"center", gap:7 }}>
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
-                Share
-              </button>
-              <button className="img-dl" onClick={async e => { e.stopPropagation(); showToast("⬇️ Downloading…"); try { await downloadFile((allImages[imgIdx]||res).fileUrl, (allImages[imgIdx]||res).fileName||"image.jpg"); } catch { window.open((allImages[imgIdx]||res).fileUrl,"_blank"); } }} style={{ display:"flex", alignItems:"center", gap:7 }}>
-                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                Download
-              </button>
-            </div>
-          )}
+
         </div>
       )}
 
@@ -2662,6 +2447,7 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
           onDelete={() => onDelete([res.id])}
           onOpenLink={() => window.open(res.content, "_blank")}
           onCopyCaption={() => { navigator.clipboard.writeText(res.caption); showToast("📋 Caption copied!"); }}
+          onRename={res.fileUrl||res.fileName ? () => { setRenameTxt(res.fileName||""); setRenameModal(true); } : undefined}
         />
       )}
 
@@ -2671,6 +2457,43 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
           onAdd={tag => { upd({tags:[...(res.tags||[]).filter(x=>x!==tag),tag]}); showToast("🏷️ Tag added"); }}
           onClose={()=>setTagModal(false)}
         />
+      )}
+
+      {/* ── Rename modal ── */}
+      {scanUrl && <ScanOverlayModal imageUrl={scanUrl} onClose={()=>setScanUrl(null)}/>}
+
+      {renameModal && (
+        <div className="modal-overlay" onClick={() => setRenameModal(false)}>
+          <div className="modal-sheet" onClick={e => e.stopPropagation()}>
+            <div className="modal-handle"/>
+            <div className="modal-title">Rename file</div>
+            <p style={{ fontSize:12, color:"var(--text3)", marginBottom:10, padding:"0 2px" }}>
+              {res.type} · {res.fileSize ? (res.fileSize/1024/1024).toFixed(1)+" MB" : ""}
+            </p>
+            <input
+              className="modal-input"
+              value={renameTxt}
+              onChange={e => setRenameTxt(e.target.value)}
+              placeholder="Enter new name…"
+              autoFocus
+              onKeyDown={e => {
+                if (e.key === "Enter" && renameTxt.trim()) {
+                  upd({ fileName: renameTxt.trim() });
+                  showToast("✅ Renamed!");
+                  setRenameModal(false);
+                }
+                if (e.key === "Escape") setRenameModal(false);
+              }}
+            />
+            <div className="modal-actions">
+              <button className="btn-cancel" onClick={() => setRenameModal(false)}>Cancel</button>
+              <button className="btn-create" disabled={!renameTxt.trim() || renameTxt.trim() === res.fileName}
+                onClick={() => { upd({ fileName: renameTxt.trim() }); showToast("✅ Renamed!"); setRenameModal(false); }}>
+                Rename
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {moveModal && (
@@ -2715,6 +2538,7 @@ export default function Topic() {
   const [uploadProgress, setProgress] = useState(0);
   const [uploadLabel,  setLabel]      = useState("");
   const [activeTag,    setActiveTag]  = useState(null);
+  const [starFilter,   setStarFilter] = useState(false); // PC starred filter
   const [pinnedModal,  setPinnedModal]= useState(false);
   const [pendingFiles, setPending]    = useState([]);
   const [uploadQuality,setQuality]    = useState("hd");
@@ -3075,7 +2899,7 @@ const isImageFile = f.type.startsWith("image/");
         await Promise.all(uploaded.map((u, i) =>
           addDoc(collection(db,"users",uid,"topics",topicId,"resources"), {
             type: u.type, fileUrl: u.fileUrl, fileName: u.fileName, fileSize: u.fileSize,
-            caption: i === uploaded.length-1 ? caption : "",
+            caption: caption||"",
             groupId,          // Fix #7: group identifier
             groupCount: uploaded.length,
             isStarred:false, isPinned:false, tags:[], createdAt:serverTimestamp(),
@@ -3197,7 +3021,10 @@ const isImageFile = f.type.startsWith("image/");
 };
 
   const allTags = [...new Set(resources.flatMap(r=>r.tags||[]))];
-  const filtered = activeTag ? resources.filter(r=>r.tags?.includes(activeTag)) : resources;
+  const filtered = resources.filter(r =>
+    (!activeTag || r.tags?.includes(activeTag)) &&
+    (!starFilter || r.isStarred)
+  );
   const visible  = filtered.filter(r => !pendingDeleteIds.has(r.id));
   const sorted   = [...visible.filter(r=>r.isPinned), ...visible.filter(r=>!r.isPinned)];
 
@@ -3257,7 +3084,7 @@ const isImageFile = f.type.startsWith("image/");
           }
         </button>
         <div className="topic-avatar-sm" style={{background:bg}} onClick={selMode?undefined:goInfo} role="button">{emoji}</div>
-        <div className="topic-header-info" onClick={selMode?undefined:goInfo} style={{cursor:selMode?"default":"pointer"}}>
+        <div className="topic-header-info" onClick={selMode?undefined:goInfo} style={{cursor:selMode?"default":"pointer", userSelect:"none", WebkitUserSelect:"none"}}>
           {selMode ? <p>{selectedIds.size} selected</p> : <><p>{name}</p><span>{resources.length} resources</span></>}
         </div>
         <button className="btn-icon" onClick={selMode?undefined:goInfo}>
@@ -3265,11 +3092,28 @@ const isImageFile = f.type.startsWith("image/");
         </button>
       </div>
 
-      {allTags.length>0 && (
+      {(allTags.length > 0 || resources.some(r => r.isStarred)) && (
         <div className="tag-bar">
-          <span className={`tag-pill${!activeTag?" active":""}`} onClick={()=>setActiveTag(null)}>All</span>
-          {allTags.map(tag=>(
-            <span key={tag} className={`tag-pill${activeTag===tag?" active":""}`} onClick={()=>setActiveTag(activeTag===tag?null:tag)}>{tag}</span>
+          <span className={`tag-pill${!activeTag && !starFilter ? " active" : ""}`}
+            onClick={() => { setActiveTag(null); setStarFilter(false); }}>All</span>
+          {/* Starred filter */}
+          {resources.some(r => r.isStarred) && (
+            <span
+              className={`tag-pill${starFilter ? " active" : ""}`}
+              onClick={() => { setStarFilter(s => !s); setActiveTag(null); }}
+              style={{ display:"flex", alignItems:"center", gap:4 }}
+            >
+              <svg viewBox="0 0 24 24" width="12" height="12"
+                fill={starFilter ? "currentColor" : "none"}
+                stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+              </svg>
+              Starred
+            </span>
+          )}
+          {allTags.map(tag => (
+            <span key={tag} className={`tag-pill${activeTag===tag ? " active" : ""}`}
+              onClick={() => { setActiveTag(activeTag===tag?null:tag); setStarFilter(false); }}>{tag}</span>
           ))}
         </div>
       )}
@@ -3291,8 +3135,8 @@ const isImageFile = f.type.startsWith("image/");
         {!resourcesLoading && sorted.length===0 && (
           <div className="empty-chat">
             <div className="empty-chat-icon">{emoji}</div>
-            <p>{activeTag?`No resources with ${activeTag}`:"Save anything here"}</p>
-            <small>{!activeTag&&"Notes, links, images, PDFs, audio — just type or attach"}</small>
+            <p>{starFilter ? "No starred resources" : activeTag ? `No resources with "${activeTag}"` : "Save anything here"}</p>
+            <small>{!activeTag && !starFilter && "Notes, links, images, PDFs, audio — just type or attach"}</small>
           </div>
         )}
         {!resourcesLoading && renderable.map(row => {
