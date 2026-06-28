@@ -3,12 +3,12 @@ import { getAuth, GoogleAuthProvider, browserLocalPersistence, setPersistence } 
 import { initializeFirestore, persistentLocalCache } from "firebase/firestore";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyAhzm6D-oWFqiCzA2Z-n_-ZqolnLGaDC2o",
-  authDomain: "chatself-dfd67.firebaseapp.com",
-  projectId: "chatself-dfd67",
-  storageBucket: "chatself-dfd67.firebasestorage.app",
-  messagingSenderId: "209735947793",
-  appId: "1:209735947793:web:ad2019df3fdeac740843b0"
+  apiKey:            import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain:        import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId:         import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket:     import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId:             import.meta.env.VITE_FIREBASE_APP_ID,
 };
 
 const app = initializeApp(firebaseConfig);

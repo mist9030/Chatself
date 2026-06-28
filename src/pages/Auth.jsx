@@ -28,7 +28,13 @@ export default function Auth() {
 
   // Handle redirect result (for mobile browsers that block popups)
   useEffect(() => {
-    getRedirectResult(auth).catch(() => {});
+    getRedirectResult(auth).then(result => {
+      // Result handled by onAuthStateChanged in App.jsx
+    }).catch(e => {
+      if (e.code && !["auth/null-user","auth/no-auth-event"].includes(e.code)) {
+        setError(ERR[e.code] || "Sign-in redirect failed. Try again.");
+      }
+    });
   }, []);
 
   const clearError = () => setError("");
