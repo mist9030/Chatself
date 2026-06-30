@@ -2716,26 +2716,18 @@ export default function Topic() {
   const [aiQuizItems, setAiQuiz]    = useState([]); // [{q,options,answer,selected,revealed}]
 
   // ── Topic AI Chat state ──────────────────────────────────────────────────────
-  const [chatOpen,      setChatOpen]     = useState(false);
-  const [chatMsgs,      setChatMsgs]     = useState([]);
-  const [chatInput,     setChatInput]    = useState("");
-  const [chatLoading,   setChatLoading]  = useState(false);
-  const [chatStreaming,  setChatStreaming] = useState(false);
-  const [chatStreamBuf, setChatStreamBuf] = useState("");
-  const chatEndRef    = useRef(null);
-  const chatInputRef  = useRef(null);
-  const chatAbortRef  = useRef(null);
+  const [chatOpen,     setChatOpen]   = useState(false);
+  const [chatMsgs,     setChatMsgs]   = useState([]);
+  const [chatInput,    setChatInput]  = useState("");
+  const [chatLoading,  setChatLoading]= useState(false);
+  const chatEndRef   = useRef(null);
+  const chatInputRef = useRef(null);
   // window-level cache — survives re-renders, cleared only on page reload
   if (!window.__csTopicPdfCache) window.__csTopicPdfCache = {};
   if (!window.__csGroqKeyCache)  window.__csGroqKeyCache  = {};
   const pdfCacheRef       = useRef(window.__csTopicPdfCache);
   const groqKeyRef        = useRef(window.__csGroqKeyCache.key || "");
   const pdfContextCacheRef = useRef("__NOT_LOADED__"); // cache built PDF context string per chat open
-
-  // ── Auto-scroll chat on new messages or streaming ────────────────────────────
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chatMsgs, chatStreamBuf]);
 
   // ── Extract text from a PDF URL using PDF.js (CDN UMD build) ────────────────
   const extractPdfText = async (url) => {
@@ -2906,29 +2898,39 @@ export default function Topic() {
 
     const topicNameDec = decodeURIComponent(topicName || "Topic");
 
-    // ── Build topic context ───────────────────────────────────────────────────
-    const seenLinkUrls = new Set();
-    const dedupedResources = resources.filter(r => {
-      if (r.type === "link") {
-        const url = r.content || "";
-        if (!url || seenLinkUrls.has(url)) return false;
-        seenLinkUrls.add(url);
-      }
-      return true;
-    });
+    // ── 1. Build full topic context (same format as main AI) ──────────────────
+const seenLinkUrls = new Set();
+const dedupedResources = resources.filter(r => {
+  if (r.type === "link") {
+    const url = r.content || "";
+    if (!url || seenLinkUrls.has(url)) return false;
+    seenLinkUrls.add(url);
+  }
+  return true;
+});
+const allResources = dedupedResources;
+let linkCounter = 0;
+const topicContext = dedupedResources.map((r, i) => {
+  if (r.type === "text")  return `  ${i+1}. [note] ${r.content?.slice(0, 300) || ""}`;
+  if (r.type === "link")  return `  ${i+1}. [link] [${r.linkTitle || r.content}](${r.content || ""})`;
+  if (r.type === "image") return `  ${i+1}. [image] ${r.fileName || r.caption || ""}${r.ocrText ? " OCR: " + r.ocrText.slice(0,100) : ""}`;
+  if (r.type === "pdf")   return `  ${i+1}. [pdf] ${r.fileName || ""}`;
+  if (r.type === "audio") return `  ${i+1}. [audio] ${r.fileName || ""}`;
+  if (r.type === "video") return `  ${i+1}. [video] ${r.fileName || ""}`;
+  return `  ${i+1}. [${r.type}] ${r.fileName || r.content?.slice(0,60) || ""}`;
+}).join("\n");
 
-    // Detect if user wants deep content (quiz, explain, details from PDF/notes)
-    const needsDeepContent = /quiz|quize|question|প্রশ্ন|কুইজ|explain|details|read|পড়|বিস্তারিত|summarize|summary|সারসংক্ষেপ|কী আছে|what.*inside|what.*contain/i.test(msg);
-
-    // Extract PDF text only when needed — cached after first load
-    let pdfContext = "";
+    // ── 2. PDF content — extract ONCE per chat session, then reuse ───────────
     const pdfResources = resources.filter(r => r.type === "pdf" && r.fileUrl).slice(0, 3);
-    if (needsDeepContent && pdfResources.length > 0) {
+    let pdfContext = "";
+    if (pdfResources.length > 0) {
       if (pdfContextCacheRef.current === "__NOT_LOADED__") {
+        // First message only — extract and cache
+        showToast(`📄 PDF পড়ছি (${pdfResources.length}টি)… শুধু একবার`);
         const pdfTexts = await Promise.all(
           pdfResources.map(async r => {
             const text = await extractPdfText(r.fileUrl);
-            return text ? `--- PDF: ${r.fileName} ---\n${text.slice(0, 3000)}` : null;
+            return text ? `--- PDF: ${r.fileName} ---\n${text}` : null;
           })
         );
         pdfContextCacheRef.current = pdfTexts.filter(Boolean).join("\n\n");
@@ -2936,109 +2938,94 @@ export default function Topic() {
       pdfContext = pdfContextCacheRef.current;
     }
 
-    // Audio transcripts — always include if available (small size)
+    // ── 3. Audio transcripts ───────────────────────────────────────────────────
     const audioTranscripts = resources
       .filter(r => r.type === "audio" && (r.ocrText || r.transcript))
       .slice(0, 5)
-      .map(r => `• [audio] ${(r.ocrText || r.transcript || "").slice(0, 400)}`)
+      .map(r => `• [Voice] ${(r.ocrText || r.transcript || "").slice(0, 400)}`)
       .join("\n");
 
-    const topicContext = dedupedResources.map((r, i) => {
-      if (r.type === "text")              return `  ${i+1}. [text] ${r.content?.slice(0, 300) || ""}`;
-      if (r.type === "link")              return `  ${i+1}. [link] ${r.linkTitle || r.content?.slice(0,60) || ""} — ${r.content || ""}`;
-      if (r.type === "image")             return `  ${i+1}. [image] ${r.fileName || r.caption || ""}${r.ocrText ? " OCR: " + r.ocrText.slice(0,200) : ""}`;
-      if (r.type === "pdf" || r.type === "file") return `  ${i+1}. [file] ${r.fileName || ""}`;
-      if (r.type === "audio")             return `  ${i+1}. [audio] ${r.fileName || ""}`;
-      if (r.type === "video")             return `  ${i+1}. [video] ${r.fileName || ""}`;
-      return `  ${i+1}. [${r.type}] ${r.fileName || r.content?.slice(0,60) || ""}`;
-    }).join("\n");
+    const imageCount = resources.filter(r => r.type === "image").length;
+    const audioCount = resources.filter(r => r.type === "audio").length;
 
-    const systemPrompt = `You are a helpful AI assistant for Chatself — a personal knowledge vault app.
+    const systemPrompt = `You are ChatSelf AI — a smart assistant built into the topic "${topicNameDec}".
 
-IMPORTANT: The user is currently inside the topic "${topicNameDec}". You can see ALL ${dedupedResources.length} resources saved in this topic. Answer questions about this topic by default.
-
+IMPORTANT: You can see ALL ${dedupedResources.length} unique resources saved in this topic (duplicates removed). Use them to answer accurately.
 COMPLETE RESOURCE LIST for "${topicNameDec}":
-${topicContext || "  (no resources yet)"}${pdfContext ? `
+${topicContext || "  (no resources yet)"}${pdfContext ? `\n\nPDF CONTENT:\n${pdfContext}` : ""}${audioTranscripts ? `\n\nVOICE NOTE TRANSCRIPTS:\n${audioTranscripts}` : ""}
 
-PDF CONTENT (extracted):
-${pdfContext}` : ""}${audioTranscripts ? `
-
-AUDIO TRANSCRIPTS:
-${audioTranscripts}` : ""}
-
-Rules:
-- Always refer to the EXACT content from the data above.
-- Never say you can't see the content — all resources are provided above.
-- Be concise and helpful.
-- Answer in the same language the user writes in.
-- Format responses with markdown when helpful.`;
+RULES:
+- For [link] items, ALWAYS show the actual URL (the url: field above) — never write "[Link]" as a placeholder
+- Answer directly from the resource list above — never say you cannot see the content
+- Use markdown: **bold**, bullet lists, numbered lists
+- Be concise unless the user asks for more detail
+- Reply in the SAME language the user writes in (Bengali বা English)
+- For link questions: list the real titles and real URLs from above
+- For summary: summarize all content types (notes, links, files)
+- For quiz: generate questions from notes and PDF content above`;
 
     const userMsg = { role: "user", content: msg };
     const newMsgs = [...chatMsgs, userMsg];
     setChatMsgs(newMsgs);
     setChatInput("");
     setChatLoading(true);
-    setChatStreaming(true);
-    setChatStreamBuf("");
     if (chatInputRef.current) chatInputRef.current.style.height = "auto";
     setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
 
+    let aiText = "";
     try {
-      const controller = new AbortController();
-      chatAbortRef.current = controller;
-
-      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${groqKey}` },
-        signal: controller.signal,
-        body: JSON.stringify({
-          model: "llama-3.3-70b-versatile",
-          max_tokens: 1024,
-          temperature: 0.7,
-          stream: true,
-          messages: [
-            { role: "system", content: systemPrompt },
-            ...newMsgs.slice(-12).map(m => ({ role: m.role, content: m.content })),
-          ],
-        }),
-      });
-
-      if (!res.ok) {
-        if (res.status === 401) { showToast("❌ Invalid Groq key"); navigate("/ai"); setChatLoading(false); setChatStreaming(false); return; }
-        if (res.status === 429) { showToast("⚠️ Rate limit — try again in a moment"); setChatLoading(false); setChatStreaming(false); return; }
-        throw new Error("API error " + res.status);
+      // Retry up to 2 times on 429 rate limit (Groq free tier: 30 RPM)
+      let res;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${groqKey}` },
+          body: JSON.stringify({
+            model: "llama-3.1-8b-instant", // fast, high TPM on free tier
+            max_tokens: 500,
+            stream: true,
+            messages: [
+              { role: "system", content: systemPrompt },
+              ...newMsgs.slice(-4).map(m => ({ role: m.role, content: m.content })),
+            ],
+          }),
+        });
+        if (res.status === 429 || res.status === 413) {
+          const wait = (attempt + 1) * 4000;
+          showToast(`⏳ ${res.status === 413 ? "Content too large" : "Rate limit"} — ${wait/1000}s পরে retry…`);
+          await new Promise(r => setTimeout(r, wait));
+          continue;
+        }
+        break;
       }
+      if (!res.ok) throw new Error("API error " + res.status);
 
-      const reader  = res.body.getReader();
-      const decoder = new TextDecoder();
-      let   full    = "";
+      setChatMsgs(prev => [...prev, { role: "assistant", content: "" }]);
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        const chunk = decoder.decode(value, { stream: true });
-        for (const line of chunk.split("\n")) {
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split("\n"); buf = lines.pop();
+        for (const line of lines) {
           if (!line.startsWith("data: ")) continue;
-          const json = line.slice(6);
-          if (json === "[DONE]") break;
+          const d = line.slice(6).trim();
+          if (d === "[DONE]") break;
           try {
-            const delta = JSON.parse(json)?.choices?.[0]?.delta?.content;
-            if (delta) { full += delta; setChatStreamBuf(prev => prev + delta); }
+            const chunk = JSON.parse(d).choices?.[0]?.delta?.content || "";
+            aiText += chunk;
+            setChatMsgs(prev => { const u = [...prev]; u[u.length-1] = { role:"assistant", content: aiText }; return u; });
+            chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
           } catch {}
         }
-        chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
       }
-
-      setChatMsgs(prev => [...prev, { role: "assistant", content: full }]);
-      setChatStreamBuf("");
     } catch (e) {
-      if (e.name === "AbortError") { setChatLoading(false); setChatStreaming(false); return; }
-      showToast("❌ AI failed: " + (e.message?.slice(0,60) || "check Groq key"));
-      setChatMsgs(prev => [...prev, { role: "assistant", content: "Sorry, couldn't get a response. Please try again.", error: true }]);
-      setChatStreamBuf("");
+      showToast("❌ AI failed: " + (e.message || "check Groq key"));
+      setChatMsgs(prev => prev.slice(0, -1));
     }
     setChatLoading(false);
-    setChatStreaming(false);
-    chatAbortRef.current = null;
   };
 
   const updateMeta = async preview => {
@@ -3640,23 +3627,6 @@ const isImageFile = f.type.startsWith("image/");
               <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
             </svg>
           </button>
-          {/* AI button — inline in input bar, moves with layout, not fixed */}
-          {!text.trim() && (
-            <button
-              onClick={() => setChatOpen(true)}
-              title="AI Assistant"
-              style={{
-                flexShrink: 0, width: 38, height: 38, borderRadius: "50%",
-                background: "linear-gradient(135deg,#059669,#6366f1)",
-                border: "none", cursor: "pointer",
-                display: "flex", alignItems: "center", justifyContent: "center",
-                fontSize: 17, boxShadow: "0 2px 10px rgba(99,102,241,0.35)",
-                transition: "transform 0.15s",
-              }}
-              onMouseOver={e=>e.currentTarget.style.transform="scale(1.1)"}
-              onMouseOut={e=>e.currentTarget.style.transform="scale(1)"}
-            >✨</button>
-          )}
           {/* Fix #2: Accept audio formats explicitly */}
           <input ref={fileRef} type="file" style={{display:"none"}}
             accept="image/*,audio/*,video/*,application/pdf,.doc,.docx,.txt,.zip"
@@ -3749,7 +3719,25 @@ const isImageFile = f.type.startsWith("image/");
         </div>
       )}
 
-      {/* ══ Topic AI Chat Panel trigger moved into input bar ══ */}
+      {/* ══ Floating Topic Chat Button ══ */}
+      {!selMode && !chatOpen && (
+        <button
+          onClick={() => setChatOpen(true)}
+          style={{
+            position:"absolute", bottom:80, right:16, zIndex:50,
+            width:48, height:48, borderRadius:"50%",
+            background:"linear-gradient(135deg,#059669,#6366f1)",
+            border:"none", cursor:"pointer", boxShadow:"0 4px 16px rgba(99,102,241,0.4)",
+            display:"flex", alignItems:"center", justifyContent:"center",
+            fontSize:20, transition:"transform 0.15s",
+          }}
+          title="Chat with AI about this topic"
+          onMouseOver={e=>e.currentTarget.style.transform="scale(1.08)"}
+          onMouseOut={e=>e.currentTarget.style.transform="scale(1)"}
+        >
+          🤖
+        </button>
+      )}
 
       {/* ══ Topic AI Chat Panel ══ */}
       {chatOpen && (
@@ -3758,218 +3746,164 @@ const isImageFile = f.type.startsWith("image/");
           display:"flex", flexDirection:"column",
           background:"var(--bg)",
         }}>
-          {/* ── Header — same as AiAssistant page ── */}
-          <div className="home-header" style={{flexShrink:0}}>
-            <div style={{display:"flex",alignItems:"center",gap:2}}>
-              <button className="btn-icon" onClick={() => { setChatOpen(false); pdfContextCacheRef.current = "__NOT_LOADED__"; }}>
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
-              </button>
-              <button className="btn-icon" onClick={() => setChatMsgs([])} title="Clear chat">
-                <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                  <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/>
-                </svg>
-              </button>
-            </div>
-
-            <div style={{display:"flex",alignItems:"center",gap:8,flex:1,justifyContent:"center"}}>
-              <div style={{
-                width:32, height:32, borderRadius:10,
-                background:"linear-gradient(135deg,#059669,#6366f1)",
-                display:"flex", alignItems:"center", justifyContent:"center", fontSize:15,
-                boxShadow:"0 4px 12px rgba(5,150,105,0.35)",
-              }}>✨</div>
-              <div>
-                <p style={{fontSize:15, fontWeight:800, color:"var(--text)", letterSpacing:"-0.3px"}}>
-                  AI · {decodeURIComponent(topicName||"Topic")}
-                </p>
-                <div style={{display:"flex", alignItems:"center", gap:5}}>
-                  <div style={{width:6, height:6, borderRadius:"50%", background:"var(--green)", boxShadow:"0 0 6px var(--green)"}}/>
-                  <p style={{fontSize:10, fontWeight:700, color:"var(--green)"}}>Groq · Llama 3.3 70B · Topic AI</p>
-                </div>
-              </div>
-            </div>
-
-            <button className="btn-icon" onClick={() => setChatMsgs([])} title="New chat">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-                <path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+          {/* Chat Header */}
+          <div style={{
+            display:"flex", alignItems:"center", gap:12,
+            padding:"12px 14px", borderBottom:"1px solid var(--border)",
+            flexShrink:0, background:"var(--nav-bg)",
+            backdropFilter:"blur(16px)", WebkitBackdropFilter:"blur(16px)",
+          }}>
+            <button onClick={() => { setChatOpen(false); pdfContextCacheRef.current = "__NOT_LOADED__"; }} style={{
+              background:"none", border:"none", cursor:"pointer",
+              color:"var(--text3)", padding:4, display:"flex", alignItems:"center",
+            }}>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                <polyline points="15 18 9 12 15 6"/>
               </svg>
             </button>
+            <div style={{
+              width:34, height:34, borderRadius:10,
+              background:"linear-gradient(135deg,#059669,#6366f1)",
+              display:"flex", alignItems:"center", justifyContent:"center", fontSize:16,
+            }}>🤖</div>
+            <div style={{flex:1}}>
+              <p style={{fontSize:14, fontWeight:700, color:"var(--text)", lineHeight:1.2}}>
+                AI · {decodeURIComponent(topicName||"Topic")}
+              </p>
+              <p style={{fontSize:11, color:"var(--text3)"}}>Ask anything about this topic</p>
+            </div>
+            {chatMsgs.length > 0 && (
+              <button onClick={() => setChatMsgs([])} style={{
+                background:"none", border:"none", cursor:"pointer",
+                color:"var(--text3)", fontSize:11, padding:"4px 8px",
+                borderRadius:6, border:"1px solid var(--border)",
+              }}>Clear</button>
+            )}
           </div>
 
-          {/* ── Messages feed ── */}
-          <div style={{flex:1, overflowY:"auto", padding:"16px 14px 8px", display:"flex", flexDirection:"column", gap:10}}>
-
-            {/* Empty state */}
-            {chatMsgs.length === 0 && !chatStreaming && (
-              <div style={{display:"flex", flexDirection:"column", alignItems:"center", padding:"28px 20px 16px", textAlign:"center", gap:12}}>
-                <div style={{
-                  width:84, height:84, borderRadius:26,
-                  background:"linear-gradient(135deg,rgba(5,150,105,0.1),rgba(99,102,241,0.1))",
-                  border:"1px solid rgba(5,150,105,0.2)",
-                  display:"flex", alignItems:"center", justifyContent:"center", fontSize:40,
-                }}>✨</div>
-                <div>
-                  <p style={{fontSize:19, fontWeight:800, color:"var(--text)", letterSpacing:"-0.4px", marginBottom:5}}>
-                    Ask about this topic
-                  </p>
-                  <p style={{fontSize:12, color:"var(--text3)", lineHeight:1.6, maxWidth:260}}>
-                    Powered by Groq · Llama 3.3 70B<br/>
-                    I can see all your notes, links, and files in <strong>{decodeURIComponent(topicName||"Topic")}</strong>
-                  </p>
-                </div>
-                <div style={{display:"flex", flexDirection:"column", gap:6, width:"100%", maxWidth:310}}>
-                  {["📋 Summarize this topic","❓ Quiz me on this","🔍 What are the key concepts?","📝 What should I focus on?"].map(s => (
-                    <button key={s}
-                      onClick={() => { setChatInput(s.replace(/^[^\s]+ /, "")); chatInputRef.current?.focus(); }}
-                      style={{padding:"10px 14px", border:"1.5px solid var(--glass-border)",
-                        borderRadius:13, background:"var(--glass)", color:"var(--text2)",
-                        fontSize:13, fontWeight:600, cursor:"pointer", textAlign:"left"}}>
-                      {s}
-                    </button>
-                  ))}
-                </div>
+          {/* Messages */}
+          <div style={{flex:1, overflowY:"auto", padding:"12px 14px", display:"flex", flexDirection:"column", gap:10}}>
+            {chatMsgs.length === 0 && (
+              <div style={{textAlign:"center", padding:"32px 16px"}}>
+                <div style={{fontSize:36, marginBottom:12}}>🤖</div>
+                <p style={{fontSize:14, fontWeight:700, color:"var(--text)", marginBottom:6}}>
+                  Ask about this topic
+                </p>
+                <p style={{fontSize:12, color:"var(--text3)", lineHeight:1.6, marginBottom:20}}>
+                  I can see all your notes, links, and files in{" "}
+                  <strong>{decodeURIComponent(topicName||"Topic")}</strong>
+                </p>
+                {/* Quick suggestions */}
+                {[
+                  "📋 Summarize this topic",
+                  "❓ Quiz me on this",
+                  "🔍 What are the key concepts?",
+                  "📝 What should I focus on?",
+                ].map(s => (
+                  <div key={s}
+                    onClick={() => { setChatInput(s.slice(s.indexOf(" ")+1)); chatInputRef.current?.focus(); }}
+                    style={{
+                      padding:"9px 13px", margin:"0 0 6px",
+                      background:"var(--bg3)", border:"1px solid var(--border)",
+                      borderRadius:10, cursor:"pointer", fontSize:13,
+                      color:"var(--text2)", textAlign:"left",
+                    }}
+                  >{s}</div>
+                ))}
               </div>
             )}
-
-            {/* Messages */}
             {chatMsgs.map((m, i) => (
-              <div key={i}
-                style={{alignSelf:m.role==="user"?"flex-end":"flex-start",
-                  maxWidth:"88%", display:"flex", flexDirection:"column",
-                  alignItems:m.role==="user"?"flex-end":"flex-start", gap:3}}>
-
-                {m.role === "assistant" && (
-                  <div style={{display:"flex", alignItems:"center", gap:5, marginBottom:2, paddingLeft:2}}>
-                    <div style={{width:18, height:18, borderRadius:6,
-                      background:"linear-gradient(135deg,#059669,#6366f1)",
-                      display:"flex", alignItems:"center", justifyContent:"center", fontSize:9}}>✨</div>
-                    <span style={{fontSize:10, fontWeight:700, color:"var(--green)"}}>Llama 3.3 70B</span>
-                  </div>
-                )}
-
-                <div className="ai-copyable" style={{
-                  padding:"11px 14px", borderRadius:18,
-                  borderBottomRightRadius:m.role==="user"?5:18,
-                  borderBottomLeftRadius:m.role==="assistant"?5:18,
-                  background:m.role==="user"
-                    ?"linear-gradient(135deg,var(--green),var(--green-deep))"
-                    :m.error?"rgba(220,38,38,0.08)":"var(--glass)",
-                  backdropFilter:m.role==="assistant"?"blur(16px)":"none",
-                  border:m.role==="assistant"
-                    ?m.error?"1px solid rgba(220,38,38,0.2)":"1px solid var(--glass-border)":"none",
-                  color:m.role==="user"?"#fff":m.error?"var(--red)":"var(--text)",
-                  fontSize:14, lineHeight:1.6, fontWeight:500,
-                  boxShadow:m.role==="user"?"0 4px 14px rgba(5,150,105,0.28)":"var(--bubble-shadow)",
-                  wordBreak:"break-word", WebkitUserSelect:"text", userSelect:"text",
+              <div key={i} style={{
+                display:"flex", flexDirection:"column",
+                alignItems: m.role === "user" ? "flex-end" : "flex-start",
+              }}>
+                <div style={{
+                  maxWidth:"85%", padding:"10px 13px",
+                  borderRadius: m.role === "user" ? "16px 16px 4px 16px" : "16px 16px 16px 4px",
+                  background: m.role === "user" ? "var(--green)" : "var(--bg3)",
+                  border: m.role === "user" ? "none" : "1px solid var(--border)",
+                  fontSize:13, color: m.role === "user" ? "#fff" : "var(--text)",
+                  lineHeight:1.65, wordBreak:"break-word",
                 }}>
-                  <div className="bubble-markdown">
-                    <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>{typeof m.content==="string"?m.content:""}</ReactMarkdown>
-                  </div>
-                </div>
-
-                <div style={{display:"flex", gap:4,
-                  paddingLeft:m.role==="user"?0:4, paddingRight:m.role==="user"?4:0}}>
-                  <button onClick={() => navigator.clipboard.writeText(m.content||"").then(()=>showToast("📋 Copied!"))}
-                    style={{padding:"3px 9px", borderRadius:20, border:"1px solid var(--border)",
-                      background:"var(--glass)", color:"var(--text3)", fontSize:10, fontWeight:700, cursor:"pointer"}}>
-                    📋 Copy
-                  </button>
-                  {m.role==="assistant" && i===chatMsgs.length-1 && !chatLoading && (
-                    <button onClick={() => {
-                      const last = [...chatMsgs].reverse().find(x=>x.role==="user");
-                      if (last) { setChatInput(last.content); setTimeout(()=>sendTopicChat(), 50); }
-                    }}
-                      style={{padding:"3px 9px", borderRadius:20, border:"1px solid var(--border)",
-                        background:"var(--glass)", color:"var(--text3)", fontSize:10, fontWeight:700, cursor:"pointer"}}>
-                      🔄 Retry
-                    </button>
+                  {m.role === "user" ? (
+                    <span style={{whiteSpace:"pre-wrap"}}>{m.content}</span>
+                  ) : (
+                    <div className="bubble-markdown">
+                      <ReactMarkdown>{m.content}</ReactMarkdown>
+                      {chatLoading && i === chatMsgs.length-1 && !m.content && (
+                        <span style={{display:"inline-flex", gap:3, alignItems:"center"}}>
+                          {[0,1,2].map(j => (
+                            <span key={j} style={{
+                              width:5, height:5, borderRadius:"50%",
+                              background:"var(--text3)",
+                              animation:`pulse ${0.6 + j*0.15}s ease infinite alternate`,
+                            }}/>
+                          ))}
+                        </span>
+                      )}
+                      {chatLoading && i === chatMsgs.length-1 && m.content && (
+                        <span style={{
+                          display:"inline-block", width:2, height:13,
+                          background:"var(--green)", marginLeft:2,
+                          animation:"pulse 0.7s ease infinite",
+                          verticalAlign:"text-bottom", borderRadius:1,
+                        }}/>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
             ))}
-
-            {/* Streaming bubble */}
-            {chatStreaming && chatStreamBuf && (
-              <div style={{alignSelf:"flex-start", maxWidth:"88%", display:"flex", flexDirection:"column", gap:3}}>
-                <div style={{display:"flex", alignItems:"center", gap:5, marginBottom:2, paddingLeft:2}}>
-                  <div style={{width:18, height:18, borderRadius:6,
-                    background:"linear-gradient(135deg,#059669,#6366f1)",
-                    display:"flex", alignItems:"center", justifyContent:"center", fontSize:9}}>✨</div>
-                  <span style={{fontSize:10, fontWeight:700, color:"var(--green)"}}>Llama 3.3 70B · typing…</span>
-                </div>
-                <div className="ai-copyable" style={{
-                  padding:"11px 14px", borderRadius:18, borderBottomLeftRadius:5,
-                  background:"var(--glass)", backdropFilter:"blur(16px)",
-                  border:"1px solid var(--glass-border)", color:"var(--text)",
-                  fontSize:14, lineHeight:1.6, fontWeight:500,
-                  boxShadow:"var(--bubble-shadow)", wordBreak:"break-word",
-                  WebkitUserSelect:"text", userSelect:"text",
-                }}>
-                  <div className="bubble-markdown">
-                    <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>{chatStreamBuf}</ReactMarkdown>
-                  </div>
-                  <span style={{display:"inline-block", width:2, height:14,
-                    background:"var(--green)", marginLeft:2, borderRadius:1,
-                    animation:"pulse 0.8s ease infinite", verticalAlign:"text-bottom"}}/>
-                </div>
-              </div>
-            )}
-
-            {/* Loading dots */}
-            {chatLoading && !chatStreamBuf && (
-              <div style={{alignSelf:"flex-start", display:"flex", alignItems:"center", gap:6,
-                padding:"12px 16px", background:"var(--glass)", border:"1px solid var(--glass-border)",
-                borderRadius:18, borderBottomLeftRadius:5, boxShadow:"var(--bubble-shadow)"}}>
-                {[0,1,2].map(i => (
-                  <div key={i} style={{width:7, height:7, borderRadius:"50%", background:"var(--green)",
-                    animation:`pulse 1.2s ease ${i*0.2}s infinite`}}/>
-                ))}
-              </div>
-            )}
-
             <div ref={chatEndRef}/>
           </div>
 
-          {/* ── Input bar — same as AiAssistant ── */}
-          <div className="chat-input-bar">
-            <div className="chat-input-wrap">
-              <textarea ref={chatInputRef} className="chat-input"
-                placeholder="Ask about this topic…"
-                value={chatInput} rows={1}
-                onChange={e => {
-                  setChatInput(e.target.value);
-                  e.target.style.height = "auto";
-                  e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px";
-                }}
-                onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendTopicChat(); }}}
-                disabled={chatLoading}
-              />
-            </div>
-            {chatStreaming ? (
-              <button onClick={() => {
-                chatAbortRef.current?.abort();
-                setChatLoading(false); setChatStreaming(false);
-                if (chatStreamBuf) {
-                  setChatMsgs(prev => [...prev, { role:"assistant", content:chatStreamBuf }]);
-                  setChatStreamBuf("");
-                }
+          {/* Input */}
+          <div style={{
+            padding:"10px 12px",
+            paddingBottom:`max(10px, calc(env(safe-area-inset-bottom, 0px) + 10px))`,
+            borderTop:"1px solid var(--border)",
+            background:"var(--nav-bg)", backdropFilter:"blur(16px)",
+            display:"flex", gap:8, alignItems:"flex-end", flexShrink:0,
+            marginBottom:"var(--vvp-bottom,0px)",
+          }}>
+            <textarea
+              ref={chatInputRef}
+              value={chatInput}
+              onChange={e => {
+                setChatInput(e.target.value);
+                e.target.style.height = "auto";
+                e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px";
               }}
-                style={{width:40, height:40, borderRadius:"50%", flexShrink:0,
-                  background:"var(--red)", border:"none", color:"#fff",
-                  fontSize:16, cursor:"pointer", display:"flex",
-                  alignItems:"center", justifyContent:"center",
-                  boxShadow:"0 2px 8px rgba(220,38,38,0.35)"}}>
-                ⏹
-              </button>
-            ) : (
-              <button className="send-btn" onClick={sendTopicChat}
-                disabled={!chatInput.trim() || chatLoading}>
-                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-                  <line x1="22" y1="2" x2="11" y2="13"/>
-                  <polygon points="22 2 15 22 11 13 2 9 22 2"/>
-                </svg>
-              </button>
-            )}
+              onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendTopicChat(); }}}
+              placeholder="Ask about this topic…"
+              rows={1}
+              style={{
+                flex:1, resize:"none", border:"1.5px solid var(--border2)",
+                borderRadius:12, padding:"10px 12px",
+                background:"var(--bg3)", color:"var(--text)",
+                fontSize:14, lineHeight:1.5, outline:"none",
+                fontFamily:"inherit", minHeight:40, maxHeight:120,
+                overflowY:"auto",
+              }}
+            />
+            <button
+              onClick={sendTopicChat}
+              disabled={!chatInput.trim() || chatLoading}
+              style={{
+                width:40, height:40, borderRadius:12, border:"none",
+                background: chatInput.trim() && !chatLoading ? "var(--green)" : "var(--bg3)",
+                cursor: chatInput.trim() && !chatLoading ? "pointer" : "default",
+                display:"flex", alignItems:"center", justifyContent:"center",
+                flexShrink:0, transition:"background 0.15s",
+              }}
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none"
+                stroke={chatInput.trim() && !chatLoading ? "#fff" : "var(--text3)"}
+                strokeWidth="2.2" strokeLinecap="round">
+                <line x1="22" y1="2" x2="11" y2="13"/>
+                <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+              </svg>
+            </button>
           </div>
         </div>
       )}
