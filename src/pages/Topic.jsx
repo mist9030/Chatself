@@ -165,9 +165,14 @@ function SessionLabelModal({ existingSessions, currentLabel, currentDate, onSave
     const match = existingSessions.find(s => s.toLowerCase() === cleaned.toLowerCase());
     const finalLabel = match || cleaned;
     setSaving(true);
-    await onSave(finalLabel, date);
-    setSaving(false);
-    onClose();
+    try {
+      await onSave(finalLabel, date);
+      onClose();
+    } catch (e) {
+      showToast("❌ " + (e.message || "Failed to save — try again"));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -244,9 +249,14 @@ function ClassLabelModal({ existingLabels, currentLabel, onSave, onRemove, onClo
     const match = existingLabels.find(s => s.toLowerCase() === cleaned.toLowerCase());
     const finalLabel = match || cleaned;
     setSaving(true);
-    await onSave(finalLabel);
-    setSaving(false);
-    onClose();
+    try {
+      await onSave(finalLabel);
+      onClose();
+    } catch (e) {
+      showToast("❌ " + (e.message || "Failed to save — try again"));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -323,9 +333,14 @@ function ReminderPickerModal({ defaultText, onSave, onClose }) {
     const dueAt = new Date(`${date}T${time}`).toISOString();
     if (new Date(dueAt) <= new Date()) { showToast("❌ Pick a time in the future"); return; }
     setSaving(true);
-    await onSave(text.trim(), dueAt);
-    setSaving(false);
-    onClose();
+    try {
+      await onSave(text.trim(), dueAt);
+      onClose();
+    } catch (e) {
+      showToast("❌ " + (e.message || "Failed to save reminder — try again"));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (

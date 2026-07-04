@@ -176,6 +176,12 @@ body {
   /* Fix #4: Disable tap highlight and callout everywhere */
   -webkit-tap-highlight-color: transparent;
   -webkit-touch-callout: none;
+  /* App-wide: no native text-selection / long-press "Define · Copy · Share"
+     popup anywhere by default — this is what a native app feels like.
+     Specific content areas (chat bubbles, resource text, form inputs)
+     re-enable selection explicitly below. */
+  -webkit-user-select: none;
+  user-select: none;
   /* Fix #5: Prevent iOS toolbar from showing over keyboard */
   height: 100dvh;
   overflow: hidden;
@@ -183,6 +189,12 @@ body {
 
 button { font-family: inherit; }
 input, textarea { font-family: inherit; }
+
+/* Typing/selecting inside actual form fields must still work normally */
+input, textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}
 
 /* Fix #9: True full-screen layout */
 #root {

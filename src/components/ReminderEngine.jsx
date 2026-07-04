@@ -13,6 +13,26 @@ function isDue(dateStr) {
   return dateStr && new Date(dateStr) <= new Date();
 }
 
+// Mobile/PWA (installed) contexts throw "Illegal constructor" if you call
+// `new Notification()` directly — must go through the active ServiceWorkerRegistration.
+// This wrapper handles both cases and never throws.
+async function showLocalNotification(title, options) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  try {
+    if ("serviceWorker" in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) {
+        await reg.showNotification(title, options);
+        return;
+      }
+    }
+    // Fallback for desktop browsers where the direct constructor is fine
+    new Notification(title, options);
+  } catch (err) {
+    console.warn("showLocalNotification failed:", err);
+  }
+}
+
 export default function ReminderEngine({ uid }) {
   const [reminders, setReminders] = useState([]);
   const [queue, setQueue] = useState([]); // due reminders waiting to be shown, one at a time
@@ -44,9 +64,7 @@ export default function ReminderEngine({ uid }) {
       if (newlyDue.length === 0) return;
       newlyDue.forEach(r => {
         firedRef.current.add(r.id);
-        if ("Notification" in window && Notification.permission === "granted") {
-          new Notification("⏰ Chatself Reminder", { body: r.text, icon: "/icon-192.png" });
-        }
+        showLocalNotification("⏰ Chatself Reminder", { body: r.text, icon: "/icon-192.png" });
         markReminderNotified(uid, r.id).catch(() => {});
       });
       setQueue(q => [...q, ...newlyDue]);

@@ -1,6 +1,18 @@
 import { collection, addDoc, doc, updateDoc, serverTimestamp, query, where, getDocs } from "firebase/firestore";
 import { db } from "../firebase";
-import { registerPush } from "../lib/push";
+import { registerPush } from "./push";
+
+// Races a promise against a timeout so a browser API that never
+// resolves (e.g. `navigator.serviceWorker.ready` when no service worker is
+// registered — true on the Vite dev server, since VitePWA's devOptions
+// aren't enabled) can't hang the whole reminder-creation flow forever.
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error("timed out")), ms)),
+  ]);
+}
+
 // ── Notification permission ─────────────────────────────────────────────────
 export async function requestNotifPerm(uid = null) {
   if (!("Notification" in window)) return false;
@@ -9,9 +21,13 @@ export async function requestNotifPerm(uid = null) {
     return true;
   }
   if (Notification.permission === "default") {
-    const p = await Notification.requestPermission();
-    if (p === "granted" && uid) registerPush(uid).catch(() => {});
-    return p === "granted";
+    try {
+      const p = await withTimeout(Notification.requestPermission(), 15000);
+      if (p === "granted" && uid) registerPush(uid).catch(() => {});
+      return p === "granted";
+    } catch {
+      return false; // prompt never resolved in time — don't block reminder creation on it
+    }
   }
   return false;
 }
@@ -24,9 +40,12 @@ export async function requestNotifPerm(uid = null) {
 export async function scheduleSwAlarm({ id, text, dueAt, url }) {
   if (!("serviceWorker" in navigator)) return;
   try {
-    const reg = await navigator.serviceWorker.ready;
+    // 3s timeout: on the Vite dev server (no devOptions.enabled) no SW ever
+    // activates, so `.ready` would otherwise hang forever. In production
+    // (built + deployed) the SW is normally ready almost instantly.
+    const reg = await withTimeout(navigator.serviceWorker.ready, 3000);
     reg.active?.postMessage({ type: "SCHEDULE_REMINDER", id, text, dueAt, url });
-  } catch { /* no-op */ }
+  } catch { /* no-op — SW not available/ready in this environment, or timed out */ }
 }
 
 // ── Create a reminder, optionally linked to a topic + resource ─────────────

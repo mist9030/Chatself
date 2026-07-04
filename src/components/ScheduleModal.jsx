@@ -59,10 +59,15 @@ export default function ScheduleModal({ uid, topics, customTopicNames = [], edit
   const handleDelete = async () => {
     if (!editItem) return;
     setSaving(true);
-    await deleteScheduleItem(uid, editItem.id);
-    showToast("🗑️ Removed from schedule");
-    onClose();
-    setSaving(false);
+    try {
+      await deleteScheduleItem(uid, editItem.id);
+      showToast("🗑️ Removed from schedule");
+      onClose();
+    } catch (e) {
+      showToast("❌ " + (e.message || "Failed to delete — try again"));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
