@@ -4,6 +4,9 @@ import { signOut } from "firebase/auth";
 import { collection, getDocs } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import useTheme from "../hooks/useTheme";
+import { getRawStorageDoc, saveStorageConfig, testCloudinaryConfig } from "../lib/cloudinary";
+import { getLastToken, unregisterPush } from "../lib/push";
+import { showToast } from "../lib/toast";
 
 export default function Profile() {
   const navigate = useNavigate();
@@ -13,6 +16,72 @@ export default function Profile() {
   const [showSignOut, setShowSignOut] = useState(false);
   const [avatarErr, setAvatarErr] = useState(false);
   const { dark, toggle } = useTheme();
+
+  // ── Own Cloudinary storage settings ─────────────────────────────────────
+  const [storageDoc, setStorageDoc]     = useState(null); // raw firestore doc, null = not loaded yet
+  const [showStorageModal, setShowStorageModal] = useState(false);
+  const [formCloudName, setFormCloudName] = useState("");
+  const [formPreset,    setFormPreset]    = useState("");
+  const [testState, setTestState] = useState("idle"); // idle | testing | ok | error
+  const [testMsg,   setTestMsg]   = useState("");
+  const [saving,    setSaving]    = useState(false);
+
+  const loadStorageDoc = async () => {
+    const d = await getRawStorageDoc(user.uid);
+    setStorageDoc(d);
+    setFormCloudName(d?.cloudName || "");
+    setFormPreset(d?.uploadPreset || "");
+  };
+
+  useEffect(() => { loadStorageDoc(); }, [user.uid]);
+
+  const isCustomStorage = !!(storageDoc?.enabled && storageDoc?.cloudName && storageDoc?.uploadPreset);
+
+  const openStorageModal = () => {
+    setTestState("idle"); setTestMsg("");
+    setFormCloudName(storageDoc?.cloudName || "");
+    setFormPreset(storageDoc?.uploadPreset || "");
+    setShowStorageModal(true);
+  };
+
+  const handleTestStorage = async () => {
+    setTestState("testing"); setTestMsg("");
+    try {
+      await testCloudinaryConfig(formCloudName, formPreset);
+      setTestState("ok"); setTestMsg("Connected! Your Cloudinary account is ready.");
+    } catch (e) {
+      setTestState("error"); setTestMsg(e.message || "Couldn't connect — please check the values.");
+    }
+  };
+
+  const handleSaveStorage = async () => {
+    if (!formCloudName.trim() || !formPreset.trim()) {
+      showToast("❌ Please fill in both fields"); return;
+    }
+    setSaving(true);
+    try {
+      await saveStorageConfig(user.uid, { cloudName: formCloudName, uploadPreset: formPreset, enabled: true });
+      await loadStorageDoc();
+      setShowStorageModal(false);
+      showToast("✅ Your own storage is now active!");
+    } catch (e) {
+      showToast("❌ "+(e.message||"Failed to save"));
+    }
+    setSaving(false);
+  };
+
+  const handleUseDefaultStorage = async () => {
+    setSaving(true);
+    try {
+      await saveStorageConfig(user.uid, { cloudName: formCloudName, uploadPreset: formPreset, enabled: false });
+      await loadStorageDoc();
+      setShowStorageModal(false);
+      showToast("Switched back to app's default storage");
+    } catch (e) {
+      showToast("❌ "+(e.message||"Failed to save"));
+    }
+    setSaving(false);
+  };
 
   useEffect(() => {
     (async () => {
@@ -138,6 +207,27 @@ export default function Profile() {
                   </div>
                   <p style={{fontSize:11,color:"var(--text3)",marginTop:8}}>Cloudinary · {stats.resources} resources total</p>
                 </div>
+
+                {/* Own Cloudinary storage */}
+                <div className="settings-card" style={{marginBottom:16}}>
+                  <div className="settings-row" onClick={openStorageModal} style={{cursor:"pointer"}}>
+                    <div className="settings-icon" style={{background: isCustomStorage ? "#E8FAF0" : "#FFF3E0"}}>
+                      {isCustomStorage ? "🔑" : "☁️"}
+                    </div>
+                    <div style={{flex:1}}>
+                      <p style={{fontSize:14,fontWeight:600,color:"var(--text)"}}>
+                        {isCustomStorage ? "Your Own Storage" : "App's Free Storage"}
+                      </p>
+                      <p style={{fontSize:11,color:"var(--text3)",marginTop:1}}>
+                        {isCustomStorage ? `Connected · ${storageDoc.cloudName}` : "Add your own Cloudinary for unlimited space"}
+                      </p>
+                    </div>
+                    {isCustomStorage && (
+                      <span style={{fontSize:10,fontWeight:800,color:"var(--green)",background:"var(--green-bg,#E8FAF0)",padding:"3px 8px",borderRadius:20,marginRight:6}}>ACTIVE</span>
+                    )}
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="var(--text4)" strokeWidth="2.5" strokeLinecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+                  </div>
+                </div>
               </>
           }
 
@@ -213,7 +303,99 @@ export default function Profile() {
             </div>
             <div className="modal-actions">
               <button className="btn-cancel" onClick={()=>setShowSignOut(false)}>Cancel</button>
-              <button onClick={()=>signOut(auth)} style={{flex:1,padding:"13px",border:"none",borderRadius:"var(--r-sm)",fontSize:14,fontWeight:700,color:"#fff",background:"var(--red)",cursor:"pointer"}}>Sign out</button>
+              <button onClick={()=>{
+                const tok = getLastToken();
+                if (tok) unregisterPush(user.uid, tok).catch(()=>{});
+                signOut(auth);
+              }} style={{flex:1,padding:"13px",border:"none",borderRadius:"var(--r-sm)",fontSize:14,fontWeight:700,color:"#fff",background:"var(--red)",cursor:"pointer"}}>Sign out</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showStorageModal && (
+        <div className="modal-overlay" onClick={()=>setShowStorageModal(false)}>
+          <div className="modal-sheet" onClick={e=>e.stopPropagation()} style={{maxHeight:"88vh",overflowY:"auto"}}>
+            <div className="modal-handle"/>
+            <div style={{textAlign:"center",padding:"4px 0 18px"}}>
+              <div style={{width:60,height:60,background:"#E8FAF0",borderRadius:20,display:"flex",alignItems:"center",justifyContent:"center",fontSize:26,margin:"0 auto 12px"}}>☁️</div>
+              <p style={{fontSize:17,fontWeight:800,color:"var(--text)",marginBottom:6}}>Connect Your Own Storage</p>
+              <p style={{fontSize:13,color:"var(--text3)",lineHeight:1.6,padding:"0 8px"}}>
+                By default, files go into this app's shared storage. Connect your own free Cloudinary account (10GB, no card needed) so your uploads never share a limit with anyone else.
+              </p>
+            </div>
+
+            {/* Step-by-step guide */}
+            <div style={{background:"var(--bg2)",borderRadius:"var(--r)",padding:"14px 16px",marginBottom:16,border:"1px solid var(--border)"}}>
+              <p style={{fontSize:11,fontWeight:800,color:"var(--text4)",textTransform:"uppercase",letterSpacing:1,marginBottom:10}}>How to get these (2 minutes)</p>
+              {[
+                { n:1, text:"Create a free account", link:"https://cloudinary.com/users/register/free", linkLabel:"cloudinary.com/register →" },
+                { n:2, text:"On your Dashboard, copy the \"Cloud name\" shown at the top" },
+                { n:3, text:"Go to Settings ⚙️ → Upload → click \"Add upload preset\"" },
+                { n:4, text:"Set Signing Mode to \"Unsigned\", Save, then copy that preset's name" },
+              ].map(s=>(
+                <div key={s.n} style={{display:"flex",gap:10,marginBottom:9,alignItems:"flex-start"}}>
+                  <div style={{width:20,height:20,borderRadius:"50%",background:"var(--green)",color:"#fff",fontSize:11,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,marginTop:1}}>{s.n}</div>
+                  <div style={{flex:1}}>
+                    <p style={{fontSize:13,color:"var(--text2)",lineHeight:1.5}}>{s.text}</p>
+                    {s.link && (
+                      <a href={s.link} target="_blank" rel="noopener noreferrer" style={{fontSize:12,fontWeight:700,color:"var(--green)"}}>{s.linkLabel}</a>
+                    )}
+                  </div>
+                </div>
+              ))}
+              <p style={{fontSize:11,color:"var(--text4)",marginTop:6,lineHeight:1.5}}>
+                No secret key needed — only the cloud name and an unsigned preset are used, so it's safe to store in the app.
+              </p>
+            </div>
+
+            {/* Inputs */}
+            <div style={{marginBottom:12}}>
+              <label style={{fontSize:12,fontWeight:700,color:"var(--text3)",marginBottom:6,display:"block"}}>Cloud Name</label>
+              <input
+                value={formCloudName}
+                onChange={e=>{setFormCloudName(e.target.value); setTestState("idle");}}
+                placeholder="e.g. dabc12xyz"
+                style={{width:"100%",padding:"12px 14px",borderRadius:"var(--r-sm)",border:"1.5px solid var(--border)",background:"var(--bg2)",color:"var(--text)",fontSize:14,boxSizing:"border-box"}}
+              />
+            </div>
+            <div style={{marginBottom:6}}>
+              <label style={{fontSize:12,fontWeight:700,color:"var(--text3)",marginBottom:6,display:"block"}}>Upload Preset (Unsigned)</label>
+              <input
+                value={formPreset}
+                onChange={e=>{setFormPreset(e.target.value); setTestState("idle");}}
+                placeholder="e.g. my_unsigned_preset"
+                style={{width:"100%",padding:"12px 14px",borderRadius:"var(--r-sm)",border:"1.5px solid var(--border)",background:"var(--bg2)",color:"var(--text)",fontSize:14,boxSizing:"border-box"}}
+              />
+            </div>
+
+            {testMsg && (
+              <p style={{fontSize:12,fontWeight:600,color: testState==="ok" ? "var(--green)" : "var(--red)", margin:"10px 2px 0"}}>
+                {testState==="ok" ? "✅ " : "❌ "}{testMsg}
+              </p>
+            )}
+
+            <button
+              onClick={handleTestStorage}
+              disabled={testState==="testing" || !formCloudName.trim() || !formPreset.trim()}
+              style={{width:"100%",marginTop:14,padding:"12px",border:"1.5px solid var(--border)",borderRadius:"var(--r-sm)",background:"transparent",color:"var(--text2)",fontSize:14,fontWeight:700,cursor: (testState==="testing"||!formCloudName.trim()||!formPreset.trim())?"not-allowed":"pointer",opacity:(testState==="testing"||!formCloudName.trim()||!formPreset.trim())?0.5:1}}
+            >
+              {testState==="testing" ? "Testing…" : "Test Connection"}
+            </button>
+
+            <div className="modal-actions" style={{marginTop:10}}>
+              {isCustomStorage ? (
+                <button className="btn-cancel" onClick={handleUseDefaultStorage} disabled={saving}>Use App's Storage Instead</button>
+              ) : (
+                <button className="btn-cancel" onClick={()=>setShowStorageModal(false)}>Cancel</button>
+              )}
+              <button
+                onClick={handleSaveStorage}
+                disabled={saving || !formCloudName.trim() || !formPreset.trim()}
+                style={{flex:1,padding:"13px",border:"none",borderRadius:"var(--r-sm)",fontSize:14,fontWeight:700,color:"#fff",background:"var(--green)",cursor:"pointer",opacity:(saving||!formCloudName.trim()||!formPreset.trim())?0.6:1}}
+              >
+                {saving ? "Saving…" : "Save & Use This"}
+              </button>
             </div>
           </div>
         </div>

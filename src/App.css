@@ -188,6 +188,7 @@ input, textarea { font-family: inherit; }
 #root {
   height: 100dvh; overflow: hidden;
   display: flex; flex-direction: column;
+  background: var(--bg);
 }
 
 /* Fix #4: Disable text selection on interactive elements only */

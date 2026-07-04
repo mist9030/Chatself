@@ -306,13 +306,14 @@ export default function AiAssistant() {
           for (const rDoc of rSnap.docs) {
             const r = rDoc.data();
             if (!r.type) continue;
-            if (r.type==="text")                      topic.resources.push({ type:"text",  content:r.content?.slice(0,300), tags:r.tags });
-            else if (r.type==="link")                 topic.resources.push({ type:"link",  title:r.linkTitle||r.content?.slice(0,60), url:r.content, tags:r.tags });
-            else if (r.type==="pdf"||r.type==="file") topic.resources.push({ type:"file",  name:r.fileName, tags:r.tags });
-            else if (r.type==="image")                topic.resources.push({ type:"image", caption:r.caption, fileName:r.fileName, ocrText:r.ocrText?.slice(0,200), tags:r.tags });
-            else if (r.type==="video")                topic.resources.push({ type:"video", name:r.fileName, tags:r.tags });
-            else if (r.type==="audio")                topic.resources.push({ type:"audio", name:r.fileName, tags:r.tags });
-            else                                      topic.resources.push({ type:r.type,  name:r.fileName||r.content?.slice(0,60) });
+            const sTag = r.sessionLabel ? `, session:"${r.sessionLabel}"${r.sessionDate?` (${r.sessionDate})`:""}` : "";
+            if (r.type==="text")                      topic.resources.push({ type:"text",  content:r.content?.slice(0,300), tags:r.tags, sTag });
+            else if (r.type==="link")                 topic.resources.push({ type:"link",  title:r.linkTitle||r.content?.slice(0,60), url:r.content, tags:r.tags, sTag });
+            else if (r.type==="pdf"||r.type==="file") topic.resources.push({ type:"file",  name:r.fileName, tags:r.tags, sTag });
+            else if (r.type==="image")                topic.resources.push({ type:"image", caption:r.caption, fileName:r.fileName, ocrText:r.ocrText?.slice(0,200), tags:r.tags, sTag });
+            else if (r.type==="video")                topic.resources.push({ type:"video", name:r.fileName, tags:r.tags, sTag });
+            else if (r.type==="audio")                topic.resources.push({ type:"audio", name:r.fileName, tags:r.tags, sTag });
+            else                                      topic.resources.push({ type:r.type,  name:r.fileName||r.content?.slice(0,60), sTag });
           }
 
           if (topic.resources.length === 0 && rSnap.docs.length > 0) {
@@ -339,13 +340,13 @@ export default function AiAssistant() {
             (t.resources.length === 0
               ? "  (empty)"
               : t.resources.map((r,i) => {
-                  if (r.type==="text")  return `  ${i+1}. [text] ${r.content?.slice(0,80)||""}`;
-                  if (r.type==="link")  return `  ${i+1}. [link] ${r.title||""} — ${r.url||""}`;
-                  if (r.type==="image") return `  ${i+1}. [image] ${r.fileName||r.caption||""} ${r.ocrText?"OCR:"+r.ocrText.slice(0,60):""}`;
-                  if (r.type==="file")  return `  ${i+1}. [file] ${r.name||""}`;
-                  if (r.type==="audio") return `  ${i+1}. [audio] ${r.name||""}`;
-                  if (r.type==="video") return `  ${i+1}. [video] ${r.name||""}`;
-                  return `  ${i+1}. [${r.type}] ${r.name||""}`;
+                  if (r.type==="text")  return `  ${i+1}. [text]${r.sTag||""} ${r.content?.slice(0,80)||""}`;
+                  if (r.type==="link")  return `  ${i+1}. [link]${r.sTag||""} ${r.title||""} — ${r.url||""}`;
+                  if (r.type==="image") return `  ${i+1}. [image]${r.sTag||""} ${r.fileName||r.caption||""} ${r.ocrText?"OCR:"+r.ocrText.slice(0,60):""}`;
+                  if (r.type==="file")  return `  ${i+1}. [file]${r.sTag||""} ${r.name||""}`;
+                  if (r.type==="audio") return `  ${i+1}. [audio]${r.sTag||""} ${r.name||""}`;
+                  if (r.type==="video") return `  ${i+1}. [video]${r.sTag||""} ${r.name||""}`;
+                  return `  ${i+1}. [${r.type}]${r.sTag||""} ${r.name||""}`;
                 }).join("\n"));
         })
       ];
@@ -395,6 +396,7 @@ IMPORTANT: The user's COMPLETE data is listed below. You can see ALL their topic
 ${ctx}
 
 Rules:
+- Some resources show a "session:" tag (e.g. session:"Lecture 1" (2026-07-01)) — this means the user organized it under that class/lecture/date. When asked about a specific session/date/class, ONLY use resources tagged with it.
 - Always refer to the EXACT topic names and counts from the data above.
 - Never say you can't see topics — all topics are provided above.
 - Be concise and helpful.

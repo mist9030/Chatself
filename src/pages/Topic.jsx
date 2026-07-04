@@ -15,13 +15,33 @@ import { haptic } from "../lib/haptic";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
-
-const CLOUD_NAME   = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME || "di0hvyxcl";
-const UPLOAD_PRESET = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET || "chatself_uploads";
+import { getStorageConfig } from "../lib/cloudinary";
+import { createReminder, relinkReminder } from "../lib/reminders";
 
 function timeStr(ts) {
   if (!ts) return "";
   return ts.toDate().toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" });
+}
+
+// ── Date-wise grouping helpers ──────────────────────────────────────────────
+function dateKey(ts) {
+  const d = ts?.toDate ? ts.toDate() : new Date();
+  // Local calendar date (Y-M-D from local getters, zero-padded) — NOT
+  // toISOString(), which is UTC and would shift the day boundary by the
+  // timezone offset (e.g. resources saved between midnight–6am in
+  // Bangladesh, UTC+6, would get grouped under the wrong day).
+  const y = d.getFullYear(), m = String(d.getMonth()+1).padStart(2,"0"), day = String(d.getDate()).padStart(2,"0");
+  return `${y}-${m}-${day}`;
+}
+function dateLabel(ts) {
+  const d = ts?.toDate ? ts.toDate() : new Date();
+  const now = new Date();
+  const startOf = x => new Date(x.getFullYear(), x.getMonth(), x.getDate());
+  const diffDays = Math.round((startOf(now) - startOf(d)) / 86400000);
+  if (diffDays === 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  if (diffDays > 1 && diffDays < 7) return d.toLocaleDateString("en", { weekday:"long" });
+  return d.toLocaleDateString("en", { month:"short", day:"numeric", year: d.getFullYear()!==now.getFullYear() ? "numeric" : undefined });
 }
 
 async function compressImage(file, maxWidthPx = 1280, qualityVal = 0.72) {
@@ -106,6 +126,247 @@ function TagModal({ existingTags, onAdd, onClose }) {
   );
 }
 
+// ── Label a resource's "session" — e.g. Lecture 1, CT-01 Materials ─────────
+function SessionLabelModal({ existingSessions, currentLabel, currentDate, onSave, onRemove, onClose }) {
+  // Local calendar date (not UTC) — toISOString() alone would show yesterday's
+  // date for anyone in a positive UTC-offset timezone (e.g. Bangladesh, UTC+6)
+  // between midnight and ~6am local time.
+  const localToday = () => {
+    const d = new Date();
+    return new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,10);
+  };
+  const [label, setLabel] = useState(currentLabel || "");
+  const [date, setDate]   = useState(currentDate || localToday());
+  const [saving, setSaving] = useState(false);
+
+  // Suggest the next number for the most common prefix pattern already in use
+  const suggestions = (() => {
+    const bases = ["Lecture", "Class", "CT"];
+    const nums = {};
+    existingSessions.forEach(s => {
+      const m = s.match(/^(Lecture|Class|CT-?)\s*0*(\d+)/i);
+      if (m) {
+        const base = /ct/i.test(m[1]) ? "CT" : m[1][0].toUpperCase()+m[1].slice(1).toLowerCase();
+        nums[base] = Math.max(nums[base]||0, parseInt(m[2],10));
+      }
+    });
+    return bases.map(b => {
+      const next = (nums[b]||0) + 1;
+      return b==="CT" ? `CT-${String(next).padStart(2,"0")} Materials` : `${b} ${next}`;
+    });
+  })();
+
+  const handleSave = async () => {
+    const cleaned = label.trim().replace(/\s+/g, " ");
+    if (!cleaned) { showToast("❌ Enter a session name"); return; }
+    // Reuse an existing session's exact casing if this is the same label
+    // typed differently (e.g. "lecture 1" vs "Lecture 1") — keeps the
+    // filter chips from fragmenting into near-duplicates.
+    const match = existingSessions.find(s => s.toLowerCase() === cleaned.toLowerCase());
+    const finalLabel = match || cleaned;
+    setSaving(true);
+    await onSave(finalLabel, date);
+    setSaving(false);
+    onClose();
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-sheet" onClick={e=>e.stopPropagation()}>
+        <div className="modal-handle"/>
+        <div className="modal-title">🗓️ Label Session</div>
+
+        <input
+          className="modal-input"
+          placeholder='e.g. "Lecture 3" or "CT-01 Materials"'
+          value={label}
+          onChange={e=>setLabel(e.target.value)}
+          autoFocus
+        />
+
+        {suggestions.length>0 && (
+          <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:14}}>
+            {suggestions.map(s=>(
+              <button key={s} onClick={()=>setLabel(s)}
+                style={{padding:"6px 12px",border:"1.5px solid var(--border)",borderRadius:20,background:"var(--bg3)",color:"var(--text2)",fontSize:12,fontWeight:600,cursor:"pointer"}}>
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {existingSessions.length>0 && (
+          <>
+            <p style={{fontSize:11,fontWeight:700,color:"var(--text4)",textTransform:"uppercase",letterSpacing:1,marginBottom:8}}>Existing sessions</p>
+            <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:14}}>
+              {existingSessions.map(s=>(
+                <button key={s} onClick={()=>setLabel(s)}
+                  style={{padding:"6px 12px",border:"1.5px solid var(--border)",borderRadius:20,background:label===s?"var(--green)":"var(--bg2)",color:label===s?"#fff":"var(--text2)",fontSize:12,fontWeight:600,cursor:"pointer"}}>
+                  {s}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+
+        <p style={{fontSize:11,fontWeight:700,color:"var(--text4)",textTransform:"uppercase",letterSpacing:1,marginBottom:8}}>Session date</p>
+        <input type="date" value={date} onChange={e=>setDate(e.target.value)}
+          style={{width:"100%",padding:"11px 12px",borderRadius:"var(--r-sm)",border:"1.5px solid var(--border)",background:"var(--bg2)",color:"var(--text)",fontSize:13.5,marginBottom:16,boxSizing:"border-box"}}/>
+
+        <div className="modal-actions">
+          {currentLabel ? (
+            <button className="btn-cancel" onClick={()=>{onRemove(); onClose();}}>Remove label</button>
+          ) : (
+            <button className="btn-cancel" onClick={onClose}>Cancel</button>
+          )}
+          <button className="btn-create" style={{flex:1}} onClick={handleSave} disabled={saving || !label.trim()}>
+            {saving ? "Saving…" : "Save"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Class label — groups a resource (and any reminder set on it) under a
+// course/class name, e.g. "CSE220" or "Physics Lab", for the Study Progress
+// → "By Class" breakdown. Deliberately simple: no date, just a name.
+function ClassLabelModal({ existingLabels, currentLabel, onSave, onRemove, onClose }) {
+  const [label, setLabel] = useState(currentLabel || "");
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async () => {
+    const cleaned = label.trim().replace(/\s+/g, " ");
+    if (!cleaned) { showToast("❌ Enter a class name"); return; }
+    // Reuse an existing label's exact casing if this is the same class typed
+    // differently — keeps the Study Progress "By Class" list from
+    // fragmenting into near-duplicates (e.g. "cse220" vs "CSE220").
+    const match = existingLabels.find(s => s.toLowerCase() === cleaned.toLowerCase());
+    const finalLabel = match || cleaned;
+    setSaving(true);
+    await onSave(finalLabel);
+    setSaving(false);
+    onClose();
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-sheet" onClick={e=>e.stopPropagation()}>
+        <div className="modal-handle"/>
+        <div className="modal-title">📚 Class Label</div>
+
+        <input
+          className="modal-input"
+          placeholder='e.g. "CSE220" or "Physics Lab"'
+          value={label}
+          onChange={e=>setLabel(e.target.value)}
+          onKeyDown={e => { if (e.key==="Enter") handleSave(); }}
+          autoFocus
+        />
+
+        {existingLabels.length>0 && (
+          <>
+            <p style={{fontSize:11,fontWeight:700,color:"var(--text4)",textTransform:"uppercase",letterSpacing:1,marginBottom:8}}>Existing classes</p>
+            <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:16}}>
+              {existingLabels.map(s=>(
+                <button key={s} onClick={()=>setLabel(s)}
+                  style={{padding:"6px 12px",border:"1.5px solid var(--border)",borderRadius:20,background:label===s?"var(--green)":"var(--bg2)",color:label===s?"#fff":"var(--text2)",fontSize:12,fontWeight:600,cursor:"pointer"}}>
+                  {s}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+
+        <div className="modal-actions">
+          {currentLabel ? (
+            <button className="btn-cancel" onClick={()=>{onRemove(); onClose();}}>Remove label</button>
+          ) : (
+            <button className="btn-cancel" onClick={onClose}>Cancel</button>
+          )}
+          <button className="btn-create" style={{flex:1}} onClick={handleSave} disabled={saving || !label.trim()}>
+            {saving ? "Saving…" : "Save"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Set Reminder — date + time picker, linked to this resource ─────────────
+function ReminderPickerModal({ defaultText, onSave, onClose }) {
+  const now = new Date();
+  now.setMinutes(now.getMinutes() - now.getTimezoneOffset() + 30); // default: 30 min from now, local time
+  const [text, setText] = useState(defaultText || "");
+  const [date, setDate]  = useState(now.toISOString().slice(0,10));
+  const [time, setTime]  = useState(now.toISOString().slice(11,16));
+  const [saving, setSaving] = useState(false);
+
+  const QUICK = [
+    { l:"In 1 hour",  mins:60 },
+    { l:"Tonight 8pm", special:"tonight" },
+    { l:"Tomorrow 9am", special:"tomorrow" },
+    { l:"In 3 days",  mins:3*1440 },
+  ];
+  const applyQuick = (q) => {
+    let d = new Date();
+    if (q.mins) d = new Date(Date.now() + q.mins*60000);
+    else if (q.special==="tonight") { d.setHours(20,0,0,0); if (d < new Date()) d.setDate(d.getDate()+1); }
+    else if (q.special==="tomorrow") { d.setDate(d.getDate()+1); d.setHours(9,0,0,0); }
+    const local = new Date(d.getTime() - d.getTimezoneOffset()*60000);
+    setDate(local.toISOString().slice(0,10));
+    setTime(local.toISOString().slice(11,16));
+  };
+
+  const handleSave = async () => {
+    if (!text.trim() || !date || !time) { showToast("❌ Fill in all fields"); return; }
+    const dueAt = new Date(`${date}T${time}`).toISOString();
+    if (new Date(dueAt) <= new Date()) { showToast("❌ Pick a time in the future"); return; }
+    setSaving(true);
+    await onSave(text.trim(), dueAt);
+    setSaving(false);
+    onClose();
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-sheet" onClick={e=>e.stopPropagation()}>
+        <div className="modal-handle"/>
+        <div className="modal-title">⏰ Set Reminder</div>
+
+        <input
+          className="modal-input"
+          placeholder="Remind me to..."
+          value={text}
+          onChange={e=>setText(e.target.value)}
+          autoFocus
+        />
+
+        <div style={{display:"flex",gap:8,marginBottom:12}}>
+          <input type="date" value={date} onChange={e=>setDate(e.target.value)}
+            style={{flex:1,padding:"11px 12px",borderRadius:"var(--r-sm)",border:"1.5px solid var(--border)",background:"var(--bg2)",color:"var(--text)",fontSize:13.5}}/>
+          <input type="time" value={time} onChange={e=>setTime(e.target.value)}
+            style={{flex:1,padding:"11px 12px",borderRadius:"var(--r-sm)",border:"1.5px solid var(--border)",background:"var(--bg2)",color:"var(--text)",fontSize:13.5}}/>
+        </div>
+
+        <p style={{fontSize:11,fontWeight:700,color:"var(--text4)",textTransform:"uppercase",letterSpacing:1,marginBottom:8}}>Quick pick</p>
+        <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:16}}>
+          {QUICK.map(q=>(
+            <button key={q.l} onClick={()=>applyQuick(q)}
+              style={{padding:"6px 12px",border:"1.5px solid var(--border)",borderRadius:20,background:"var(--bg3)",color:"var(--text2)",fontSize:12,fontWeight:600,cursor:"pointer"}}>
+              {q.l}
+            </button>
+          ))}
+        </div>
+
+        <button className="btn-create" style={{width:"100%"}} onClick={handleSave} disabled={saving}>
+          {saving ? "Saving…" : "Save Reminder"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ── Bulk Delete Confirmation ──────────────────────────────────────────────────
 function BulkDeleteModal({ count, onConfirm, onCancel }) {
   return (
@@ -133,7 +394,7 @@ function BulkDeleteModal({ count, onConfirm, onCancel }) {
 }
 
 // ── Selection bar ─────────────────────────────────────────────────────────────
-function SelectionBar({ selected, onCopy, onDelete, onShare, onMove, onTag, onClear }) {
+function SelectionBar({ selected, onCopy, onDelete, onShare, onMove, onTag, onSession, onClear }) {
   return (
     <div className="selection-bar" style={{ overflowX:"auto", gap:4 }}>
       <button onClick={onClear} className="btn-icon" style={{ flexShrink:0 }}>
@@ -143,6 +404,7 @@ function SelectionBar({ selected, onCopy, onDelete, onShare, onMove, onTag, onCl
       </button>
       <span style={{ flexShrink:0, fontSize:13, fontWeight:700, color:"var(--text)", marginRight:4 }}>{selected} selected</span>
       <button className="sel-btn tag"    onClick={onTag}   style={{ flexShrink:0 }}><span className="sel-btn-icon">🏷️</span>Tag</button>
+      <button className="sel-btn"        onClick={onSession} style={{ flexShrink:0 }}><span className="sel-btn-icon">🗓️</span>Session</button>
       <button className="sel-btn move"   onClick={onMove}  style={{ flexShrink:0 }}><span className="sel-btn-icon">📂</span>Move</button>
       <button className="sel-btn"        onClick={onCopy}  style={{ flexShrink:0 }}><span className="sel-btn-icon">📋</span>Copy</button>
       <button className="sel-btn"        onClick={onShare} style={{ flexShrink:0 }}><span className="sel-btn-icon">📤</span>Share</button>
@@ -550,7 +812,7 @@ function GroupImageViewer({
 }
 
 // ── PC right-click context menu ───────────────────────────────────────────────
-function PcContextMenu({ x, y, res, onClose, onSelect, onEdit, onStar, onPin, onTag, onMove, onCopy, onCopyText, onCopyImg, onShare, onDownload, onDelete, onOpenLink, onCopyCaption, onRename }) {
+function PcContextMenu({ x, y, res, onClose, onSelect, onEdit, onStar, onPin, onTag, onReminder, onSession, onClassLabel, onMove, onCopy, onCopyText, onCopyImg, onShare, onDownload, onDelete, onOpenLink, onCopyCaption, onRename }) {
   const ref = useRef(null);
 
   useEffect(() => {
@@ -598,6 +860,9 @@ function PcContextMenu({ x, y, res, onClose, onSelect, onEdit, onStar, onPin, on
       {item(<Ico path="M5 19a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v1" path2="M12 12v6m3-3H9"/>, "Move to topic", onMove)}
       {item(<Ico rect={[9,9,13,13,2]} path="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>, "Copy to topic", onCopy)}
       {item(<Ico path="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" line={[7,7,7.01,7]}/>, "Add tag", onTag)}
+      {item(<Ico circle={[12,12,10]} polyline="12 6 12 12 16 14"/>, "Set reminder", onReminder)}
+      {item(<span style={{fontSize:15}}>🗓️</span>, "Label session", onSession)}
+      {item(<span style={{fontSize:15}}>📚</span>, res.classLabel ? `Class: ${res.classLabel}` : "Add Class Label", onClassLabel)}
       {item(
         res.isStarred
           ? <svg viewBox="0 0 24 24" width="15" height="15" fill="#f59e0b" stroke="#f59e0b" strokeWidth="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
@@ -840,7 +1105,7 @@ function AudioPlayerBubble({ res }) {
 // Fix #7: Groups same-groupId resources into a single gallery card
 // Fix: Full swipe-to-navigate image viewer
 // ── Group context menu (whole group actions) ──────────────────────────────────
-function GroupContextMenu({ x, y, items, onClose, onSelectAll, onShare, onDownloadAll, onDelete, onMove, onFavorite, isFav, onCopyCaption }) {
+function GroupContextMenu({ x, y, items, onClose, onSelectAll, onShare, onDownloadAll, onDelete, onMove, onFavorite, isFav, onCopyCaption, onSession }) {
   const ref = useRef(null);
   useEffect(() => {
     if (ref.current) {
@@ -883,6 +1148,7 @@ function GroupContextMenu({ x, y, items, onClose, onSelectAll, onShare, onDownlo
       <div className="pc-ctx-sep"/>
       {row(<svg viewBox="0 0 24 24" width="15" height="15" fill={isFav?"#f59e0b":"none"} stroke={isFav?"#f59e0b":"currentColor"} strokeWidth="2" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>, isFav?"Remove favorites":"Favorite all", onFavorite)}
       {row(<Ico path="M5 19a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v1" path2="M12 12v6m3-3H9"/>, "Move to topic", onMove)}
+      {onSession && row(<span style={{fontSize:14}}>🗓️</span>, "Label session", onSession)}
       {row(<Ico circle={[18,5,3]} circle2={[6,12,3]} circle3={[18,19,3]}/>, "Share all", onShare)}
       {row(<Ico path="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" polyline="7 10 12 15 17 10" line={[12,15,12,3]}/>, "Download all", onDownloadAll)}
       {onCopyCaption && row(<Ico path="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>, "Copy caption", onCopyCaption)}
@@ -944,7 +1210,7 @@ function FileContextMenu({ x, y, file, onClose, onOpen, onDownload, onShare, onC
 }
 
 // ── Group action bottom sheet (mobile long-press on group) ────────────────────
-function GroupActionSheet({ items, onClose, onSelectAll, onShare, onDownloadAll, onDelete, onMove, onFavorite, isFav, onCopyCaption }) {
+function GroupActionSheet({ items, onClose, onSelectAll, onShare, onDownloadAll, onDelete, onMove, onFavorite, isFav, onCopyCaption, onSession }) {
   const Row = ({ icon, label, onClick, danger }) => (
     <div className={`as-row${danger?" as-row-danger":""}`} onClick={() => { onClick(); onClose(); }}>
       <span className="as-icon">{icon}</span>
@@ -969,6 +1235,7 @@ function GroupActionSheet({ items, onClose, onSelectAll, onShare, onDownloadAll,
           <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>} label="Select all files" onClick={onSelectAll}/>
           <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill={isFav?"#f59e0b":"none"} stroke={isFav?"#f59e0b":"currentColor"} strokeWidth="2" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>} label={isFav?"Remove favorites":"Add to favorites"} onClick={onFavorite}/>
           <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 19a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v1"/><path d="M12 12v6m3-3H9"/></svg>} label="Move to topic" onClick={onMove}/>
+          {onSession && <Row icon={<span style={{fontSize:15}}>🗓️</span>} label="Label session" onClick={onSession}/>}
           <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>} label="Share all" onClick={onShare}/>
           <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>} label="Download all" onClick={onDownloadAll}/>
           {onCopyCaption && (
@@ -1060,12 +1327,20 @@ function FileActionSheet({ file, onClose, onOpen, onDownload, onShare, onCopy, o
 }
 
 // ── GroupBubble — WhatsApp-style gallery for multi-file uploads ───────────────
-function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, selectionMode, allImagesFlat = [] }) {
+function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, selectionMode, allImagesFlat = [], allSessions = [] }) {
   const [previewIdx, setPreviewIdx] = useState(null);
   const [groupMenu, setGroupMenu]   = useState(null);   // { x, y } | "sheet"
   const [fileMenu,  setFileMenu]    = useState(null);   // { file, x, y } | { file, sheet:true }
   const [moveModal, setMoveModal]   = useState(null);   // file | "group"
   const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
+  const [sessionModal, setSessionModal] = useState(false);
+
+  const applyGroupSession = async (label, date) => {
+    await Promise.all(items.map(it =>
+      updateDoc(doc(db,"users",uid,"topics",topicId,"resources",it.id), { sessionLabel: label, sessionDate: date })
+    ));
+    showToast(`🗓️ Labeled ${items.length} item${items.length>1?"s":""} "${label}"`);
+  };
 
   const allSelected = items.every(r => selectedIds.has(r.id));
   const someSelected = items.some(r => selectedIds.has(r.id));
@@ -1435,6 +1710,7 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
           onSelectAll={() => items.forEach(r => onSelect(r.id))}
           onFavorite={favoriteGroup}
           onMove={() => setBulkMoveOpen(true)}
+          onSession={() => { setGroupMenu(null); setSessionModal(true); }}
           onShare={shareGroup}
           onDownloadAll={downloadAll}
           onDelete={deleteGroup}
@@ -1451,10 +1727,22 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
           onSelectAll={() => items.forEach(r => onSelect(r.id))}
           onFavorite={favoriteGroup}
           onMove={() => { setGroupMenu(null); setBulkMoveOpen(true); }}
+          onSession={() => { setGroupMenu(null); setSessionModal(true); }}
           onShare={shareGroup}
           onDownloadAll={downloadAll}
           onDelete={deleteGroup}
           onCopyCaption={caption ? copyCaption : undefined}
+        />
+      )}
+
+      {sessionModal && (
+        <SessionLabelModal
+          existingSessions={allSessions}
+          currentLabel={items[0]?.sessionLabel || ""}
+          currentDate={items[0]?.sessionDate || ""}
+          onSave={applyGroupSession}
+          onRemove={async () => { await applyGroupSession(null, null); }}
+          onClose={()=>setSessionModal(false)}
         />
       )}
 
@@ -1552,8 +1840,13 @@ function BulkMoveTopicList({ uid, currentTopicId, selectedIds, resources, onDone
     const toMove = resources.filter(r => selectedIds.includes(r.id));
     await Promise.all(toMove.map(async r => {
       const { id: _id, createdAt: _ca, ...data } = r;
-      await addDoc(collection(db,"users",uid,"topics",dest.id,"resources"), { ...data, createdAt: serverTimestamp() });
+      const newRef = await addDoc(collection(db,"users",uid,"topics",dest.id,"resources"), { ...data, createdAt: serverTimestamp() });
       await deleteDoc(doc(db,"users",uid,"topics",currentTopicId,"resources",r.id));
+      relinkReminder(uid, {
+        oldResourceId: r.id, newResourceId: newRef.id,
+        newTopicId: dest.id, newTopicName: dest.name,
+        newTopicEmoji: dest.emoji, newTopicBg: dest.bg,
+      }).catch(()=>{});
     }));
     await updateDoc(doc(db,"users",uid,"topics",dest.id), {
       resourceCount: increment(toMove.length), updatedAt: serverTimestamp(),
@@ -1616,7 +1909,7 @@ function MoveOrCopyModal({ mode, res, uid, currentTopicId, onClose }) {
     try {
       // Build the resource data to copy
       const { id: _id, createdAt: _ca, ...resData } = res;
-      await addDoc(collection(db,"users",uid,"topics",destTopic.id,"resources"), {
+      const newRef = await addDoc(collection(db,"users",uid,"topics",destTopic.id,"resources"), {
         ...resData,
         createdAt: serverTimestamp(),
       });
@@ -1631,6 +1924,11 @@ function MoveOrCopyModal({ mode, res, uid, currentTopicId, onClose }) {
         await updateDoc(doc(db,"users",uid,"topics",currentTopicId), {
           resourceCount: increment(-1), updatedAt: serverTimestamp(),
         });
+        relinkReminder(uid, {
+          oldResourceId: res.id, newResourceId: newRef.id,
+          newTopicId: destTopic.id, newTopicName: destTopic.name,
+          newTopicEmoji: destTopic.emoji, newTopicBg: destTopic.bg,
+        }).catch(()=>{});
         showToast("✅ Moved to " + destTopic.name);
       } else {
         showToast("✅ Copied to " + destTopic.name);
@@ -1684,7 +1982,7 @@ function MoveOrCopyModal({ mode, res, uid, currentTopicId, onClose }) {
 }
 
 // ── Resource bubble ───────────────────────────────────────────────────────────
-function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, selectionMode, allImages = [] }) {
+function ResourceBubble({ res, topicId, uid, topicName, topicEmoji, topicBg, allSessions = [], allClassLabels = [], onDelete, isSelected, onSelect, selectionMode, allImages = [] }) {
   const [showMenu, setShowMenu]   = useState(false);
   const [pcMenu, setPcMenu]       = useState(null);
   const [imgPreview, setImgPreview] = useState(false);
@@ -1700,6 +1998,9 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
   const [renameModal, setRenameModal] = useState(false);
   const [renameTxt, setRenameTxt]    = useState("");
   const [tagModal, setTagModal]   = useState(false);
+  const [reminderModal, setReminderModal] = useState(false);
+  const [sessionModal, setSessionModal] = useState(false);
+  const [classLabelModal, setClassLabelModal] = useState(false);
   const [ocrLoading, setOcrLoad] = useState(false);
   const [textScanMode, setTextScanMode] = useState(false);
   const [scannedWords, setScannedWords] = useState(null);
@@ -2141,10 +2442,12 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
         {isSelected && (
           <div style={{position:"absolute",top:6,right:6,width:20,height:20,borderRadius:"50%",background:"var(--green)",display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",fontSize:11,fontWeight:700,zIndex:1}}>✓</div>
         )}
-        {(res.isStarred||res.isPinned) && (
+        {(res.isStarred||res.isPinned||res.sessionLabel||res.classLabel) && (
           <div className="bubble-badge-row">
             {res.isPinned && <span className="bubble-badge">📌 Pinned</span>}
             {res.isStarred && <span className="bubble-badge">⭐ Starred</span>}
+            {res.sessionLabel && <span className="bubble-badge" onClick={e=>{e.stopPropagation();setSessionModal(true);}} style={{cursor:"pointer"}}>🗓️ {res.sessionLabel}</span>}
+            {res.classLabel && <span className="bubble-badge" onClick={e=>{e.stopPropagation();setClassLabelModal(true);}} style={{cursor:"pointer"}}>📚 {res.classLabel}</span>}
           </div>
         )}
         {body()}
@@ -2231,6 +2534,24 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
               <div className="as-row" onClick={()=>{setShowMenu(false);setTagModal(true);}}>
                 <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg></span>
                 <span className="as-label">Add tag</span>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
+              </div>
+              {/* Reminder */}
+              <div className="as-row" onClick={()=>{setShowMenu(false);setReminderModal(true);}}>
+                <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>
+                <span className="as-label">Set reminder</span>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
+              </div>
+              {/* Session label */}
+              <div className="as-row" onClick={()=>{setShowMenu(false);setSessionModal(true);}}>
+                <span className="as-icon">🗓️</span>
+                <span className="as-label">{res.sessionLabel ? `Session: ${res.sessionLabel}` : "Label session"}</span>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
+              </div>
+              {/* Class label — used to group reminders on Study Progress → By Class */}
+              <div className="as-row" onClick={()=>{setShowMenu(false);setClassLabelModal(true);}}>
+                <span className="as-icon">📚</span>
+                <span className="as-label">{res.classLabel ? `Class: ${res.classLabel}` : "Add Class Label"}</span>
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
               </div>
               {/* Copy text/link/image */}
@@ -2437,6 +2758,9 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
           onCopy={() => { setCopyModal(true); }}
           onCopyText={() => { navigator.clipboard.writeText(res.content); showToast("✅ Copied!"); }}
           onTag={() => { setTagModal(true); }}
+          onReminder={() => { setReminderModal(true); }}
+          onSession={() => { setSessionModal(true); }}
+          onClassLabel={() => { setClassLabelModal(true); }}
           onCopyImg={async() => { const ok=await copyImageToClipboard(res.fileUrl); showToast(ok?"✅ Image copied!":"🔗 URL copied"); }}
           onShare={() => {
             const d = res.type==="text"?{text:res.content}:res.type==="link"?{url:res.content}:{url:res.fileUrl};
@@ -2456,6 +2780,62 @@ function ResourceBubble({ res, topicId, uid, onDelete, isSelected, onSelect, sel
           existingTags={res.tags||[]}
           onAdd={tag => { upd({tags:[...(res.tags||[]).filter(x=>x!==tag),tag]}); showToast("🏷️ Tag added"); }}
           onClose={()=>setTagModal(false)}
+        />
+      )}
+
+      {sessionModal && (
+        <SessionLabelModal
+          existingSessions={allSessions}
+          currentLabel={res.sessionLabel || ""}
+          currentDate={res.sessionDate || ""}
+          onSave={async (label, date) => {
+            await upd({ sessionLabel: label, sessionDate: date });
+            showToast(`🗓️ Labeled "${label}"`);
+          }}
+          onRemove={async () => {
+            await upd({ sessionLabel: null, sessionDate: null });
+            showToast("Label removed");
+          }}
+          onClose={()=>setSessionModal(false)}
+        />
+      )}
+
+      {classLabelModal && (
+        <ClassLabelModal
+          existingLabels={allClassLabels}
+          currentLabel={res.classLabel || ""}
+          onSave={async (label) => {
+            await upd({ classLabel: label });
+            showToast(`📚 Class: "${label}"`);
+          }}
+          onRemove={async () => {
+            await upd({ classLabel: null });
+            showToast("Class label removed");
+          }}
+          onClose={()=>setClassLabelModal(false)}
+        />
+      )}
+
+      {reminderModal && (
+        <ReminderPickerModal
+          defaultText={
+            res.type==="text" ? `Review: ${(res.content||"").slice(0,40)}`
+            : res.type==="link" ? `Check link: ${(res.content||"").slice(0,40)}`
+            : `Review: ${res.fileName||res.caption||"this file"}`
+          }
+          onSave={async (text, dueAt) => {
+            await createReminder(uid, {
+              text, dueAt,
+              topicId, topicName: decodeURIComponent(topicName||"Topic"),
+              topicEmoji: decodeURIComponent(topicEmoji||"📚"), topicBg: decodeURIComponent(topicBg||"#E1F5EE"),
+              resourceId: res.id,
+              resourceCaption: res.type==="text"||res.type==="link" ? (res.content||"").slice(0,60) : (res.fileName||res.caption||""),
+              resourceType: res.type,
+              classLabel: res.classLabel || null,
+            });
+            showToast("⏰ Reminder set!");
+          }}
+          onClose={()=>setReminderModal(false)}
         />
       )}
 
@@ -2539,6 +2919,8 @@ export default function Topic() {
   const [uploadLabel,  setLabel]      = useState("");
   const [activeTag,    setActiveTag]  = useState(null);
   const [starFilter,   setStarFilter] = useState(false); // PC starred filter
+  const [activeSession, setActiveSession] = useState(null);
+  const [activeDate,    setActiveDate]    = useState(null); // YYYY-MM-DD
   const [pinnedModal,  setPinnedModal]= useState(false);
   const [pendingFiles, setPending]    = useState([]);
   const [uploadQuality,setQuality]    = useState("hd");
@@ -2599,6 +2981,7 @@ export default function Topic() {
   const [bulkDelModal, setBulkDel]   = useState(false);
   const [bulkMoveModal,setBulkMove]  = useState(false);
   const [bulkTagModal, setBulkTag]   = useState(false);
+  const [bulkSessionModal, setBulkSession] = useState(false);
   const [inputPreview, setInputPreview] = useState(null);
   const [inputPreviewLoading, setInputPreviewLoading] = useState(false);
   const previewDebounceRef = useRef(null);
@@ -2710,7 +3093,8 @@ export default function Topic() {
   }, []);
 
   // ── AI Summary + Quiz state ──────────────────────────────────────────────────
-  const [aiModal, setAiModal]       = useState(null); // null | "summary" | "quiz"
+  const [aiModal, setAiModal]       = useState(null); // null | "summary" | "quiz" | "prep"
+  const [prepSession, setPrepSession] = useState(null); // which session the current "prep" result is scoped to
   const [aiResult, setAiResult]     = useState("");
   const [aiLoading, setAiLoading]   = useState(false);
   const [aiQuizItems, setAiQuiz]    = useState([]); // [{q,options,answer,selected,revealed}]
@@ -2769,7 +3153,7 @@ export default function Topic() {
     }
   };
 
-  const runAi = async (mode) => {
+  const runAi = async (mode, sessionLabel = null) => {
     // Grab Groq key from Firebase
     let groqKey = "";
     try {
@@ -2785,32 +3169,35 @@ export default function Topic() {
     setAiModal(mode); setAiLoading(true); setAiResult(""); setAiQuiz([]);
 
     const topicNameDec = decodeURIComponent(topicName || "Topic");
+    const scopedResources = sessionLabel ? resources.filter(r => r.sessionLabel === sessionLabel) : resources;
+    const scopeLabel = sessionLabel ? ` — scoped to session "${sessionLabel}"` : "";
 
     // ── 1. Text notes & links ────────────────────────────────────────────────
-    const textPart = resources
+    const tag = r => r.sessionLabel ? ` (${r.sessionLabel}${r.sessionDate?", "+r.sessionDate:""})` : "";
+    const textPart = scopedResources
       .filter(r => r.type === "text" || r.type === "link")
       .slice(0, 50)
       .map(r => r.type === "text"
-        ? `• [Note] ${r.content}`
-        : `• [Link] ${r.linkTitle || r.content}`)
+        ? `• [Note]${tag(r)} ${r.content}`
+        : `• [Link]${tag(r)} ${r.linkTitle || r.content}`)
       .join("\n");
 
     // ── 2. Audio transcripts (if Whisper already saved ocrText/transcript) ──
-    const audioTranscripts = resources
+    const audioTranscripts = scopedResources
       .filter(r => r.type === "audio" && (r.ocrText || r.transcript))
       .slice(0, 5)
-      .map(r => `• [Voice note] ${(r.ocrText || r.transcript || "").slice(0, 500)}`)
+      .map(r => `• [Voice note]${tag(r)} ${(r.ocrText || r.transcript || "").slice(0, 500)}`)
       .join("\n");
 
     // ── 3. PDF text — extract live from Cloudinary URLs ─────────────────────
-    const pdfResources = resources.filter(r => r.type === "pdf" && r.fileUrl).slice(0, 3);
+    const pdfResources = scopedResources.filter(r => r.type === "pdf" && r.fileUrl).slice(0, 3);
     let pdfPart = "";
     if (pdfResources.length > 0) {
       showToast(`📄 Reading ${pdfResources.length} PDF${pdfResources.length > 1 ? "s" : ""}…`);
       const pdfTexts = await Promise.all(
         pdfResources.map(async r => {
           const text = await extractPdfText(r.fileUrl);
-          return text ? `--- PDF: ${r.fileName} ---\n${text}` : null;
+          return text ? `--- PDF: ${r.fileName}${tag(r)} ---\n${text}` : null;
         })
       );
       pdfPart = pdfTexts.filter(Boolean).join("\n\n");
@@ -2820,21 +3207,23 @@ export default function Topic() {
     const allContent = [textPart, audioTranscripts, pdfPart].filter(Boolean).join("\n\n");
 
     if (!allContent.trim()) {
-      showToast("⚠️ No readable content in this topic yet");
+      showToast(sessionLabel ? `⚠️ No readable content in "${sessionLabel}" yet` : "⚠️ No readable content in this topic yet");
       setAiModal(null); setAiLoading(false); return;
     }
 
     // Show what we're sending
     const sourceList = [
-      textPart && `${resources.filter(r=>r.type==="text"||r.type==="link").length} notes`,
-      audioTranscripts && `${resources.filter(r=>r.type==="audio"&&(r.ocrText||r.transcript)).length} voice`,
+      textPart && `${scopedResources.filter(r=>r.type==="text"||r.type==="link").length} notes`,
+      audioTranscripts && `${scopedResources.filter(r=>r.type==="audio"&&(r.ocrText||r.transcript)).length} voice`,
       pdfPart && `${pdfResources.length} PDF`,
     ].filter(Boolean).join(", ");
-    showToast(`✨ AI reading: ${sourceList}…`);
+    showToast(`✨ AI reading${scopeLabel}: ${sourceList}…`);
 
     const prompt = mode === "summary"
-      ? `You are a helpful study assistant. The user has saved content in a topic called "${topicNameDec}". Summarize it in clear structured markdown: key points, main themes, and 3 actionable takeaways. Be concise.\n\nContent:\n${allContent}`
-      : `Generate exactly 5 multiple-choice quiz questions from the following content on "${topicNameDec}". Return ONLY a valid JSON array, no markdown fences, no extra text:\n[\n  {"q":"question","options":["A","B","C","D"],"answer":0}\n]\n\nContent:\n${allContent}`;
+      ? `You are a helpful study assistant. The user has saved content in a topic called "${topicNameDec}"${scopeLabel}. Summarize it in clear structured markdown: key points, main themes, and 3 actionable takeaways. Be concise.\n\nContent:\n${allContent}`
+      : mode === "prep"
+      ? `You are a helpful exam-prep assistant. The user wants to prepare for "${sessionLabel}" in the topic "${topicNameDec}". Using ONLY the content below, produce a structured prep sheet in markdown with these sections:\n## Key Topics\n## Important Definitions & Concepts\n## Likely Exam Questions (5-8, with brief answers)\n## Quick Study Checklist\nBe thorough but concise. If the content seems incomplete for proper prep, mention what's missing.\n\nContent:\n${allContent}`
+      : `Generate exactly 5 multiple-choice quiz questions from the following content on "${topicNameDec}"${scopeLabel}. Return ONLY a valid JSON array, no markdown fences, no extra text:\n[\n  {"q":"question","options":["A","B","C","D"],"answer":0}\n]\n\nContent:\n${allContent}`;
 
     try {
       const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -2843,13 +3232,13 @@ export default function Topic() {
         body: JSON.stringify({
           model: "llama-3.3-70b-versatile",
           max_tokens: 1200,
-          stream: mode === "summary",
+          stream: mode !== "quiz",
           messages: [{ role: "user", content: prompt }],
         }),
       });
       if (!res.ok) throw new Error("API error " + res.status);
 
-      if (mode === "summary") {
+      if (mode !== "quiz") {
         const reader = res.body.getReader();
         const dec = new TextDecoder();
         let buf = "";
@@ -2910,14 +3299,15 @@ const dedupedResources = resources.filter(r => {
 });
 const allResources = dedupedResources;
 let linkCounter = 0;
+const sTag = r => r.sessionLabel ? ` [session: ${r.sessionLabel}${r.sessionDate?", "+r.sessionDate:""}]` : "";
 const topicContext = dedupedResources.map((r, i) => {
-  if (r.type === "text")  return `  ${i+1}. [note] ${r.content?.slice(0, 300) || ""}`;
-  if (r.type === "link")  return `  ${i+1}. [link] [${r.linkTitle || r.content}](${r.content || ""})`;
-  if (r.type === "image") return `  ${i+1}. [image] ${r.fileName || r.caption || ""}${r.ocrText ? " OCR: " + r.ocrText.slice(0,100) : ""}`;
-  if (r.type === "pdf")   return `  ${i+1}. [pdf] ${r.fileName || ""}`;
-  if (r.type === "audio") return `  ${i+1}. [audio] ${r.fileName || ""}`;
-  if (r.type === "video") return `  ${i+1}. [video] ${r.fileName || ""}`;
-  return `  ${i+1}. [${r.type}] ${r.fileName || r.content?.slice(0,60) || ""}`;
+  if (r.type === "text")  return `  ${i+1}. [note]${sTag(r)} ${r.content?.slice(0, 300) || ""}`;
+  if (r.type === "link")  return `  ${i+1}. [link]${sTag(r)} [${r.linkTitle || r.content}](${r.content || ""})`;
+  if (r.type === "image") return `  ${i+1}. [image]${sTag(r)} ${r.fileName || r.caption || ""}${r.ocrText ? " OCR: " + r.ocrText.slice(0,100) : ""}`;
+  if (r.type === "pdf")   return `  ${i+1}. [pdf]${sTag(r)} ${r.fileName || ""}`;
+  if (r.type === "audio") return `  ${i+1}. [audio]${sTag(r)} ${r.fileName || ""}`;
+  if (r.type === "video") return `  ${i+1}. [video]${sTag(r)} ${r.fileName || ""}`;
+  return `  ${i+1}. [${r.type}]${sTag(r)} ${r.fileName || r.content?.slice(0,60) || ""}`;
 }).join("\n");
 
     // ── 2. PDF content — extract ONCE per chat session, then reuse ───────────
@@ -2955,6 +3345,7 @@ COMPLETE RESOURCE LIST for "${topicNameDec}":
 ${topicContext || "  (no resources yet)"}${pdfContext ? `\n\nPDF CONTENT:\n${pdfContext}` : ""}${audioTranscripts ? `\n\nVOICE NOTE TRANSCRIPTS:\n${audioTranscripts}` : ""}
 
 RULES:
+- Some resources are tagged "[session: NAME, DATE]" — this means the user organized it under that class/lecture/date. When the user asks about a specific session/date/class (e.g. "Lecture 1", "CT-01"), ONLY use resources tagged with that session.
 - For [link] items, ALWAYS show the actual URL (the url: field above) — never write "[Link]" as a placeholder
 - Answer directly from the resource list above — never say you cannot see the content
 - Use markdown: **bold**, bullet lists, numbered lists
@@ -3147,12 +3538,13 @@ const isImageFile = f.type.startsWith("image/");
     }
 
     try {
+      const { cloudName, uploadPreset } = await getStorageConfig(uid);
       const cloudinaryType = isImage ? "image" : isVideo ? "video" : "raw";
       const finalFile = isImage&&quality==="compressed" ? await compressImage(f) : f;
-      const url = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${cloudinaryType}/upload`;
+      const url = `https://api.cloudinary.com/v1_1/${cloudName}/${cloudinaryType}/upload`;
       const fd = new FormData();
       fd.append("file", finalFile);
-      fd.append("upload_preset", UPLOAD_PRESET);
+      fd.append("upload_preset", uploadPreset);
       if (isImage&&quality==="hd") fd.append("quality","auto:best");
       setProgress(30);
       const res = await fetch(url, {method:"POST", body:fd});
@@ -3198,6 +3590,7 @@ const isImageFile = f.type.startsWith("image/");
     setLabel(`Uploading ${files.length} files...`);
 
     try {
+      const { cloudName, uploadPreset } = await getStorageConfig(uid);
       const results = await Promise.allSettled(files.map(async (rawFile) => {
         const f = await fixFile(rawFile);
         const isImage = f.type.startsWith("image/");
@@ -3208,9 +3601,9 @@ const isImageFile = f.type.startsWith("image/");
         const finalFile = isImage && quality==="compressed" ? await compressImage(f) : f;
         const fd = new FormData();
         fd.append("file", finalFile);
-        fd.append("upload_preset", UPLOAD_PRESET);
+        fd.append("upload_preset", uploadPreset);
         if (isImage && quality==="hd") fd.append("quality","auto:best");
-        const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${cloudinaryType}/upload`, { method:"POST", body:fd });
+        const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/${cloudinaryType}/upload`, { method:"POST", body:fd });
         if (!res.ok) throw new Error((await res.json().catch(()=>({}))).error?.message || `HTTP ${res.status}`);
         const data = await res.json();
         return {
@@ -3346,15 +3739,29 @@ const isImageFile = f.type.startsWith("image/");
     setBulkTag(false);
   };
 
+  const bulkSetSession = async (label, date) => {
+    const ids = [...selectedIds];
+    await Promise.all(ids.map(id =>
+      updateDoc(doc(db,"users",uid,"topics",topicId,"resources",id), { sessionLabel: label, sessionDate: date })
+    ));
+    showToast(`🗓️ Labeled ${ids.length} item${ids.length>1?"s":""} "${label}"`);
+    setSelected(new Set());
+    setBulkSession(false);
+  };
+
  const handleBack = () => {
   if (selMode) { setSelected(new Set()); return; }
   navigate("/", { replace: true });
 };
 
   const allTags = [...new Set(resources.flatMap(r=>r.tags||[]))];
+  const allSessions = [...new Set(resources.map(r=>r.sessionLabel).filter(Boolean))];
+  const allClassLabels = [...new Set(resources.map(r=>r.classLabel).filter(Boolean))];
   const filtered = resources.filter(r =>
     (!activeTag || r.tags?.includes(activeTag)) &&
-    (!starFilter || r.isStarred)
+    (!starFilter || r.isStarred) &&
+    (!activeSession || r.sessionLabel === activeSession) &&
+    (!activeDate || dateKey(r.createdAt) === activeDate)
   );
   const visible  = filtered.filter(r => !pendingDeleteIds.has(r.id));
   const sorted   = [...visible.filter(r=>r.isPinned), ...visible.filter(r=>!r.isPinned)];
@@ -3379,7 +3786,19 @@ const isImageFile = f.type.startsWith("image/");
         i++;
       }
     }
-    return rows;
+    // Insert a date divider whenever the calendar day changes
+    const withDividers = [];
+    let lastKey = null;
+    for (const row of rows) {
+      const ts = row.type==="group" ? row.items[0].createdAt : row.res.createdAt;
+      const key = dateKey(ts);
+      if (key !== lastKey) {
+        withDividers.push({ type:"divider", id:`div-${key}-${withDividers.length}`, key, label: dateLabel(ts) });
+        lastKey = key;
+      }
+      withDividers.push(row);
+    }
+    return withDividers;
   })();
   const pinned   = resources.filter(r=>r.isPinned);
 
@@ -3428,15 +3847,15 @@ const isImageFile = f.type.startsWith("image/");
         </button>
       </div>
 
-      {(allTags.length > 0 || resources.some(r => r.isStarred)) && (
+      {(allTags.length > 0 || allSessions.length > 0 || resources.some(r => r.isStarred)) && (
         <div className="tag-bar">
-          <span className={`tag-pill${!activeTag && !starFilter ? " active" : ""}`}
-            onClick={() => { setActiveTag(null); setStarFilter(false); }}>All</span>
+          <span className={`tag-pill${!activeTag && !starFilter && !activeSession ? " active" : ""}`}
+            onClick={() => { setActiveTag(null); setStarFilter(false); setActiveSession(null); setActiveDate(null); }}>All</span>
           {/* Starred filter */}
           {resources.some(r => r.isStarred) && (
             <span
               className={`tag-pill${starFilter ? " active" : ""}`}
-              onClick={() => { setStarFilter(s => !s); setActiveTag(null); }}
+              onClick={() => { setStarFilter(s => !s); setActiveTag(null); setActiveSession(null); }}
               style={{ display:"flex", alignItems:"center", gap:4 }}
             >
               <svg viewBox="0 0 24 24" width="12" height="12"
@@ -3447,9 +3866,13 @@ const isImageFile = f.type.startsWith("image/");
               Starred
             </span>
           )}
+          {allSessions.map(s => (
+            <span key={`session-${s}`} className={`tag-pill${activeSession===s ? " active" : ""}`}
+              onClick={() => { setActiveSession(activeSession===s?null:s); setActiveTag(null); setStarFilter(false); }}>🗓️ {s}</span>
+          ))}
           {allTags.map(tag => (
             <span key={tag} className={`tag-pill${activeTag===tag ? " active" : ""}`}
-              onClick={() => { setActiveTag(activeTag===tag?null:tag); setStarFilter(false); }}>{tag}</span>
+              onClick={() => { setActiveTag(activeTag===tag?null:tag); setStarFilter(false); setActiveSession(null); }}>{tag}</span>
           ))}
         </div>
       )}
@@ -3471,11 +3894,21 @@ const isImageFile = f.type.startsWith("image/");
         {!resourcesLoading && sorted.length===0 && (
           <div className="empty-chat">
             <div className="empty-chat-icon">{emoji}</div>
-            <p>{starFilter ? "No starred resources" : activeTag ? `No resources with "${activeTag}"` : "Save anything here"}</p>
-            <small>{!activeTag && !starFilter && "Notes, links, images, PDFs, audio — just type or attach"}</small>
+            <p>{starFilter ? "No starred resources" : activeSession ? `No resources in "${activeSession}"` : activeTag ? `No resources with "${activeTag}"` : activeDate ? "Nothing saved on this date" : "Save anything here"}</p>
+            <small>{!activeTag && !starFilter && !activeSession && !activeDate && "Notes, links, images, PDFs, audio — just type or attach"}</small>
           </div>
         )}
         {!resourcesLoading && renderable.map(row => {
+          if (row.type === "divider") return (
+            <div key={row.id} onClick={()=>setActiveDate(activeDate===row.key ? null : row.key)}
+              style={{display:"flex",justifyContent:"center",margin:"10px 0",cursor:"pointer"}}>
+              <span style={{
+                fontSize:11.5,fontWeight:700,padding:"5px 14px",borderRadius:20,
+                background: activeDate===row.key ? "var(--green)" : "var(--bg3)",
+                color: activeDate===row.key ? "#fff" : "var(--text3)",
+              }}>{row.label}{activeDate===row.key ? " ✕" : ""}</span>
+            </div>
+          );
           if (row.type === "group") return (
             <div key={row.id} id={`res-${row.id}`} style={{display:"flex",flexDirection:"column",alignItems:"flex-end"}}>
               <GroupBubble
@@ -3486,6 +3919,7 @@ const isImageFile = f.type.startsWith("image/");
   onSelect={toggleSel}
   selectionMode={selMode}
   allImagesFlat={allImagesFlat}
+  allSessions={allSessions}
 />
             </div>
           );
@@ -3493,6 +3927,8 @@ const isImageFile = f.type.startsWith("image/");
           return (
             <div key={r.id} id={`res-${r.id}`} style={{display:"flex",flexDirection:"column",position:"relative"}}>
               <ResourceBubble res={r} topicId={topicId} uid={uid}
+                topicName={topicName} topicEmoji={topicEmoji} topicBg={topicBg}
+                allSessions={allSessions} allClassLabels={allClassLabels}
                 onDelete={deleteResources} isSelected={selectedIds.has(r.id)}
                 onSelect={toggleSel} selectionMode={selMode}
                 allImages={allImagesFlat}
@@ -3644,6 +4080,7 @@ const isImageFile = f.type.startsWith("image/");
           onShare={shareSelected}
           onMove={()=>setBulkMove(true)}
           onTag={()=>setBulkTag(true)}
+          onSession={()=>setBulkSession(true)}
           onClear={()=>setSelected(new Set())}
         />
       )}
@@ -3694,6 +4131,18 @@ const isImageFile = f.type.startsWith("image/");
           existingTags={[]}
           onAdd={bulkAddTag}
           onClose={()=>setBulkTag(false)}
+        />
+      )}
+
+      {/* Bulk Session modal */}
+      {bulkSessionModal && (
+        <SessionLabelModal
+          existingSessions={allSessions}
+          currentLabel=""
+          currentDate=""
+          onSave={bulkSetSession}
+          onRemove={()=>{}}
+          onClose={()=>setBulkSession(false)}
         />
       )}
 
@@ -3774,7 +4223,7 @@ const isImageFile = f.type.startsWith("image/");
             </div>
             {chatMsgs.length > 0 && (
               <button onClick={() => setChatMsgs([])} style={{
-                background:"none", border:"none", cursor:"pointer",
+                background:"none", cursor:"pointer",
                 color:"var(--text3)", fontSize:11, padding:"4px 8px",
                 borderRadius:6, border:"1px solid var(--border)",
               }}>Clear</button>
@@ -3797,7 +4246,7 @@ const isImageFile = f.type.startsWith("image/");
                 {[
                   "📋 Summarize this topic",
                   "❓ Quiz me on this",
-                  "🔍 What are the key concepts?",
+                  ...(allSessions.length>0 ? [`📚 Prep me for ${allSessions[allSessions.length-1]}`] : ["🔍 What are the key concepts?"]),
                   "📝 What should I focus on?",
                 ].map(s => (
                   <div key={s}
@@ -3935,22 +4384,59 @@ const isImageFile = f.type.startsWith("image/");
                   <p style={{fontSize:12,color:"var(--text3)"}}>5 MCQ questions from your notes</p>
                 </div>
               </div>
+              <div className="menu-item" onClick={()=>{
+                if (allSessions.length===0) { showToast("⚠️ Label some content with a session first (e.g. Lecture 1)"); return; }
+                setAiModal("prepPicker");
+              }}>
+                <div className="menu-item-icon" style={{background:"var(--amber-bg)"}}>📚</div>
+                <div>
+                  <p style={{fontSize:14,fontWeight:700,color:"var(--text)"}}>Prep for a Session</p>
+                  <p style={{fontSize:12,color:"var(--text3)"}}>Deep prep sheet for one lecture/class/date</p>
+                </div>
+              </div>
             </div>
             <button className="btn-cancel" style={{width:"100%",marginTop:12}} onClick={()=>setAiModal(null)}>Cancel</button>
           </div>
         </div>
       )}
 
-      {/* ══ AI Summary Modal ══ */}
-      {(aiModal === "summary") && (
+      {/* ══ Prep: pick which session ══ */}
+      {aiModal === "prepPicker" && (
+        <div className="modal-overlay" onClick={()=>setAiModal(null)}>
+          <div className="modal-sheet" onClick={e=>e.stopPropagation()}>
+            <div className="modal-handle"/>
+            <div className="modal-title">📚 Prep which session?</div>
+            <div style={{display:"flex",flexDirection:"column",gap:8,marginBottom:6}}>
+              {allSessions.map(s => {
+                const count = resources.filter(r=>r.sessionLabel===s).length;
+                return (
+                  <div key={s} onClick={()=>{ setPrepSession(s); runAi("prep", s); }}
+                    style={{display:"flex",alignItems:"center",gap:10,padding:"12px 14px",background:"var(--bg3)",borderRadius:"var(--r)",cursor:"pointer",border:"1px solid var(--border)"}}>
+                    <span style={{fontSize:18}}>🗓️</span>
+                    <div style={{flex:1}}>
+                      <p style={{fontSize:14,fontWeight:700,color:"var(--text)"}}>{s}</p>
+                      <p style={{fontSize:11,color:"var(--text3)"}}>{count} resource{count>1?"s":""}</p>
+                    </div>
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="var(--text4)" strokeWidth="2.5" strokeLinecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+                  </div>
+                );
+              })}
+            </div>
+            <button className="btn-cancel" style={{width:"100%",marginTop:10}} onClick={()=>setAiModal(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* ══ AI Summary / Prep Modal ══ */}
+      {(aiModal === "summary" || aiModal === "prep") && (
         <div className="modal-overlay" onClick={()=>{if(!aiLoading)setAiModal(null);}}>
           <div className="modal-sheet" onClick={e=>e.stopPropagation()} style={{maxHeight:"85dvh",display:"flex",flexDirection:"column"}}>
             <div className="modal-handle"/>
             <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14}}>
               <div style={{display:"flex",alignItems:"center",gap:10}}>
-                <div style={{width:36,height:36,borderRadius:12,background:"var(--green-bg)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:18}}>📋</div>
+                <div style={{width:36,height:36,borderRadius:12,background:aiModal==="prep"?"var(--amber-bg)":"var(--green-bg)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:18}}>{aiModal==="prep"?"📚":"📋"}</div>
                 <div>
-                  <p style={{fontSize:15,fontWeight:800,color:"var(--text)"}}>Topic Summary</p>
+                  <p style={{fontSize:15,fontWeight:800,color:"var(--text)"}}>{aiModal==="prep" ? `Prep: ${prepSession}` : "Topic Summary"}</p>
                   <p style={{fontSize:11,color:"var(--text3)"}}>AI · Groq Llama 3.3 70B</p>
                 </div>
               </div>
@@ -3962,7 +4448,7 @@ const isImageFile = f.type.startsWith("image/");
               {aiLoading && !aiResult && (
                 <div style={{display:"flex",alignItems:"center",gap:10,padding:"20px 0",color:"var(--text3)"}}>
                   <div style={{width:16,height:16,borderRadius:"50%",border:"2px solid var(--border2)",borderTopColor:"var(--green)",animation:"spin 0.7s linear infinite"}}/>
-                  <span style={{fontSize:13}}>Generating summary…</span>
+                  <span style={{fontSize:13}}>{aiModal==="prep" ? "Building prep sheet…" : "Generating summary…"}</span>
                 </div>
               )}
               {aiResult && (

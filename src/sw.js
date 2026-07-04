@@ -2,8 +2,37 @@ import { precacheAndRoute } from 'workbox-precaching'
 import { registerRoute } from 'workbox-routing'
 import { NetworkFirst, CacheFirst } from 'workbox-strategies'
 import { ExpirationPlugin } from 'workbox-expiration'
+import { initializeApp } from 'firebase/app'
+import { getMessaging, onBackgroundMessage } from 'firebase/messaging/sw'
 
 precacheAndRoute(self.__WB_MANIFEST)
+
+// ── Firebase Cloud Messaging — real background push (works even when the
+// app/tab is fully closed, unlike the setTimeout-based alarm below). ────────
+try {
+  const fbApp = initializeApp({
+    apiKey:            import.meta.env.VITE_FIREBASE_API_KEY,
+    authDomain:        import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+    projectId:         import.meta.env.VITE_FIREBASE_PROJECT_ID,
+    storageBucket:     import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+    messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+    appId:             import.meta.env.VITE_FIREBASE_APP_ID,
+  })
+  const messaging = getMessaging(fbApp)
+  onBackgroundMessage(messaging, (payload) => {
+    self.registration.showNotification(payload.notification?.title || '⏰ Chatself Reminder', {
+      body: payload.notification?.body || payload.data?.text || '',
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      tag: payload.data?.id ? `reminder-${payload.data.id}` : undefined,
+      renotify: true,
+      requireInteraction: true,
+      data: { url: payload.data?.url || '/' },
+    })
+  })
+} catch (e) {
+  // FCM not configured (missing VAPID key etc) — local alarm below still works
+}
 
 // Cloudinary images cache
 registerRoute(
@@ -55,12 +84,11 @@ self.addEventListener('fetch', (event) => {
   }
 })
 // Fix 13: Background reminder notifications via postMessage scheduling
-const REMINDER_ALARM_KEY = 'cs_reminder_alarms';
 
 // Listen for reminder scheduling from the app
 self.addEventListener('message', (event) => {
   if (event.data?.type === 'SCHEDULE_REMINDER') {
-    const { id, text, dueAt } = event.data;
+    const { id, text, dueAt, url } = event.data;
     const delay = new Date(dueAt).getTime() - Date.now();
     if (delay > 0) {
       setTimeout(() => {
@@ -70,7 +98,8 @@ self.addEventListener('message', (event) => {
           badge: '/icon-192.png',
           tag: `reminder-${id}`,
           renotify: true,
-          data: { url: '/' },
+          requireInteraction: true,
+          data: { url: url || '/' },
         });
       }, delay);
     }
@@ -80,10 +109,17 @@ self.addEventListener('message', (event) => {
 // Handle notification click — open app
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const url = event.notification.data?.url || '/';
   event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clientList => {
-      if (clientList.length > 0) return clientList[0].focus();
-      return clients.openWindow(event.notification.data?.url || '/');
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async clientList => {
+      for (const client of clientList) {
+        if ('focus' in client) {
+          await client.focus();
+          if ('navigate' in client) { try { await client.navigate(url); } catch {} }
+          return;
+        }
+      }
+      return clients.openWindow(url);
     })
   );
 });

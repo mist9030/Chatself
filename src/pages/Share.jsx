@@ -8,6 +8,7 @@ import { auth, db } from "../firebase";
 import { getLinkPreview, getYouTubeTitle } from "../lib/linkPreview";
 import { showToast } from "../lib/toast";
 import { TopicSkeletonList } from "../components/Skeletons";
+import { getStorageConfig } from "../lib/cloudinary";
 
 // ── base64 → File helper ──────────────────────────────────────────────────────
 function b64ToFile(base64, name, type) {
@@ -191,11 +192,9 @@ const createAndSave = async () => {
       });
   }, [uid, location.search, navigate]);
 
-  // ── Upload a single file to Cloudinary ────────────────────────────────────
-  const CLOUD_NAME    = "di0hvyxcl";
-  const UPLOAD_PRESET = "chatself_uploads";
-
+  // ── Upload a single file to Cloudinary (per-user config, falls back to app default) ──
   const uploadFile = async (file) => {
+    const { cloudName, uploadPreset } = await getStorageConfig(uid);
     const isImage = file.type.startsWith("image/");
     const isVideo = file.type.startsWith("video/");
     // Fix #4: audio must use "raw" on Cloudinary, not "video"
@@ -203,9 +202,9 @@ const createAndSave = async () => {
     const resType = isImage ? "image" : isVideo ? "video" : "raw";
     const fd = new FormData();
     fd.append("file", file);
-    fd.append("upload_preset", UPLOAD_PRESET);
+    fd.append("upload_preset", uploadPreset);
     fd.append("folder", `users/${uid}`);
-    const res  = await fetch(`https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${resType}/upload`, { method:"POST", body:fd });
+    const res  = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/${resType}/upload`, { method:"POST", body:fd });
     const data = await res.json();
     if (!res.ok || !data.secure_url) {
       throw new Error(data?.error?.message || "Upload failed");

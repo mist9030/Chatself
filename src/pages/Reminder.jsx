@@ -1,8 +1,9 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { collection, addDoc, onSnapshot, query, orderBy, deleteDoc, doc, serverTimestamp, updateDoc } from "firebase/firestore";
+import { collection, addDoc, onSnapshot, query, orderBy, deleteDoc, doc, serverTimestamp } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { showToast } from "../lib/toast";
+import { requestNotifPerm, scheduleSwAlarm, markReminderDone, markReminderPending, deleteReminderLink } from "../lib/reminders";
 
 function formatDue(dateStr) {
   if (!dateStr) return "";
@@ -25,6 +26,7 @@ export default function Reminder() {
   const [showAdd, setAdd]   = useState(false);
   const [text, setText]     = useState("");
   const [datetime, setDt]   = useState("");
+  const [filter, setFilter] = useState("pending"); // pending | done | all
   const navigate = useNavigate();
   const uid = auth.currentUser?.uid;
 
@@ -33,44 +35,22 @@ export default function Reminder() {
     return onSnapshot(q, snap => setRem(snap.docs.map(d=>({id:d.id,...d.data()}))));
   }, [uid]);
 
-  // Browser notification on due
-  useEffect(() => {
-    const check = setInterval(() => {
-      reminders.forEach(r => {
-        if (isDue(r.dueAt) && !r.notified) {
-          if ("Notification" in window && Notification.permission === "granted") {
-            new Notification("⏰ Chatself Reminder", { body: r.text, icon: "/icon-192.png" });
-          }
-          showToast(`⏰ ${r.text}`);
-          updateDoc(doc(db, "users", uid, "reminders", r.id), { notified: true }).catch(console.error);
-        }
-      });
-    }, 30000);
-    return () => clearInterval(check);
-  }, [reminders, uid]);
-
-  const requestNotifPerm = async () => {
-    if ("Notification" in window && Notification.permission === "default") {
-      await Notification.requestPermission();
-    }
-  };
-
   const addReminder = async () => {
     if (!text.trim() || !datetime) { showToast("Enter text and date"); return; }
-    await requestNotifPerm();
+    if (new Date(datetime) <= new Date()) { showToast("❌ Pick a time in the future"); return; }
+    await requestNotifPerm(uid);
+    // Normalize to a proper UTC ISO string (datetime-local gives a naive
+    // "YYYY-MM-DDTHH:mm" local string) — keeps format consistent with
+    // reminders created elsewhere, which matters for both Firestore's
+    // orderBy("dueAt") and the Cloud Function's string-range query.
+    const dueAt = new Date(datetime).toISOString();
     const ref = await addDoc(collection(db,"users",uid,"reminders"), {
-      text: text.trim(), dueAt: datetime,
-      createdAt: serverTimestamp(), notified: false
+      text: text.trim(), dueAt, status: "pending",
+      createdAt: serverTimestamp(), notified: false, pushSent: false,
+      topicId: null, topicName: null, topicEmoji: null, topicBg: null,
+      resourceId: null, resourceCaption: null, resourceType: null,
     });
-    // Schedule via Service Worker for background delivery
-    if ("serviceWorker" in navigator && navigator.serviceWorker.controller) {
-      navigator.serviceWorker.controller.postMessage({
-        type: "SCHEDULE_REMINDER",
-        id: ref.id,
-        text: text.trim(),
-        dueAt: datetime,
-      });
-    }
+    await scheduleSwAlarm({ id: ref.id, text: text.trim(), dueAt, url: "/reminders" });
     setText(""); setDt(""); setAdd(false);
     showToast("⏰ Reminder set!");
   };
@@ -80,10 +60,49 @@ export default function Reminder() {
     showToast("🗑️ Reminder deleted");
   };
 
-  const upcoming = reminders.filter(r => !isDue(r.dueAt));
-  const overdue  = reminders.filter(r => isDue(r.dueAt));
+  const toggleDone = async (r) => {
+    if (r.status === "done") { await markReminderPending(uid, r.id); showToast("Marked pending"); }
+    else { await markReminderDone(uid, r.id); showToast("✅ Marked done"); }
+  };
 
-  const minDt = new Date(Date.now() + 60000).toISOString().slice(0,16);
+  const pending = reminders.filter(r => (r.status||"pending") !== "done");
+  const done    = reminders.filter(r => r.status === "done");
+  const overdue = pending.filter(r => isDue(r.dueAt));
+  const upcoming = pending.filter(r => !isDue(r.dueAt));
+
+  const shown = filter === "done" ? done : filter === "all" ? reminders : pending;
+
+  // datetime-local's min= must be a naive LOCAL string, not UTC — otherwise
+  // this guard is off by the timezone offset (e.g. 6 hours in Bangladesh),
+  // silently allowing past times to be picked without the browser blocking them.
+  const oneMinFromNow = new Date(Date.now() + 60000);
+  const minDt = new Date(oneMinFromNow.getTime() - oneMinFromNow.getTimezoneOffset()*60000).toISOString().slice(0,16);
+
+  const Row = ({ r, overdueStyle }) => (
+    <div className="list-item" style={overdueStyle ? {borderLeft:"3px solid var(--red)"} : undefined}>
+      <div
+        onClick={() => r.topicId ? navigate(deleteReminderLink(r)) : undefined}
+        style={{width:42,height:42,borderRadius:13,background:r.status==="done"?"var(--green-bg)":overdueStyle?"var(--red-bg)":"var(--amber-bg)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:20,flexShrink:0,cursor:r.topicId?"pointer":"default"}}
+      >
+        {r.status==="done" ? "✅" : r.topicEmoji || "⏰"}
+      </div>
+      <div style={{flex:1,minWidth:0,cursor:r.topicId?"pointer":"default"}} onClick={() => r.topicId ? navigate(deleteReminderLink(r)) : undefined}>
+        <p style={{fontSize:14,fontWeight:600,color:"var(--text)"}}>{r.text}</p>
+        <p style={{fontSize:12,color:r.status==="done"?"var(--green)":overdueStyle?"var(--red)":"var(--amber)",fontWeight:600}}>
+          {r.status==="done" ? "Done" : formatDue(r.dueAt)}
+        </p>
+        {r.topicName && (
+          <p style={{fontSize:11,color:"var(--text3)",marginTop:2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
+            {r.topicEmoji} {r.topicName}{r.resourceCaption ? ` · ${r.resourceCaption}` : ""}
+          </p>
+        )}
+      </div>
+      <button onClick={()=>toggleDone(r)} className="btn-icon" title={r.status==="done"?"Mark pending":"Mark done"}>
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke={r.status==="done"?"var(--green)":"var(--text3)"} strokeWidth="2" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>
+      </button>
+      <button onClick={()=>del(r.id)} className="btn-icon"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="var(--text3)" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>
+    </div>
+  );
 
   return (
     <div className="home-page">
@@ -97,44 +116,42 @@ export default function Reminder() {
         </button>
       </div>
 
+      {/* Filter tabs */}
+      <div style={{display:"flex",gap:8,padding:"10px 14px"}}>
+        {[
+          {k:"pending", l:`Pending (${pending.length})`},
+          {k:"done",    l:`Done (${done.length})`},
+          {k:"all",     l:"All"},
+        ].map(t=>(
+          <button key={t.k} onClick={()=>setFilter(t.k)}
+            style={{padding:"7px 14px",borderRadius:20,border:"1.5px solid var(--border)",
+              background:filter===t.k?"var(--green)":"var(--bg2)",color:filter===t.k?"#fff":"var(--text2)",
+              fontSize:12.5,fontWeight:700,cursor:"pointer"}}>
+            {t.l}
+          </button>
+        ))}
+      </div>
+
       <div className="topic-list">
-        {overdue.length > 0 && (
+        {filter==="pending" && overdue.length > 0 && (
           <>
             <div className="section-label" style={{color:"var(--red)"}}>⚠️ Overdue</div>
-            {overdue.map(r => (
-              <div key={r.id} className="list-item" style={{borderLeft:"3px solid var(--red)"}}>
-                <div style={{width:42,height:42,borderRadius:13,background:"var(--red-bg)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:20,flexShrink:0}}>⏰</div>
-                <div style={{flex:1,minWidth:0}}>
-                  <p style={{fontSize:14,fontWeight:600,color:"var(--text)"}}>{r.text}</p>
-                  <p style={{fontSize:12,color:"var(--red)",fontWeight:600}}>Overdue</p>
-                </div>
-                <button onClick={()=>del(r.id)} className="btn-icon"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="var(--red)" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>
-              </div>
-            ))}
+            {overdue.map(r => <Row key={r.id} r={r} overdueStyle/>)}
           </>
         )}
-
-        {upcoming.length > 0 && (
+        {filter==="pending" && upcoming.length > 0 && (
           <>
             <div className="section-label">📅 Upcoming</div>
-            {upcoming.map(r => (
-              <div key={r.id} className="list-item">
-                <div style={{width:42,height:42,borderRadius:13,background:"var(--amber-bg)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:20,flexShrink:0}}>⏰</div>
-                <div style={{flex:1,minWidth:0}}>
-                  <p style={{fontSize:14,fontWeight:600,color:"var(--text)"}}>{r.text}</p>
-                  <p style={{fontSize:12,color:"var(--amber)",fontWeight:600}}>{formatDue(r.dueAt)}</p>
-                </div>
-                <button onClick={()=>del(r.id)} className="btn-icon"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="var(--text3)" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>
-              </div>
-            ))}
+            {upcoming.map(r => <Row key={r.id} r={r}/>)}
           </>
         )}
+        {filter!=="pending" && shown.map(r => <Row key={r.id} r={r} overdueStyle={r.status!=="done" && isDue(r.dueAt)}/>)}
 
-        {reminders.length===0 && (
+        {shown.length===0 && (
           <div className="empty-state">
             <div className="empty-icon">⏰</div>
-            <p>No reminders</p>
-            <small>Tap + to add a reminder</small>
+            <p>No reminders here</p>
+            <small>Tap + to add one, or set one from any saved content</small>
           </div>
         )}
       </div>

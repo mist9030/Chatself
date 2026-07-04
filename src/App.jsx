@@ -13,9 +13,13 @@ import Share     from "./pages/Share";
 import Activity  from "./pages/Activity";
 import Export    from "./pages/Export";
 import Archive   from "./pages/Archive";
-import Reminder     from "./pages/Reminder";
-import AiAssistant from "./pages/AiAssistant";
+import Reminder      from "./pages/Reminder";
+import Schedule      from "./pages/Schedule";
+import Routine       from "./pages/Routine";
+import StudyProgress from "./pages/StudyProgress";
+import AiAssistant  from "./pages/AiAssistant";
 import ErrorBoundary from "./components/ErrorBoundary";
+import ReminderEngine from "./components/ReminderEngine";
 import NotFound     from "./pages/NotFound";
 import useTheme  from "./hooks/useTheme";
 import "./App.css";
@@ -32,6 +36,9 @@ const PROTECTED_ROUTES = (
     <Route path="/export"    element={<Export/>}/>
     <Route path="/archive"   element={<Archive/>}/>
     <Route path="/reminders"  element={<Reminder/>}/>
+    <Route path="/schedule"   element={<Schedule/>}/>
+    <Route path="/routine"    element={<Routine/>}/>
+    <Route path="/progress"   element={<StudyProgress/>}/>
     <Route path="/ai"         element={<AiAssistant/>}/>
     <Route path="*"           element={<NotFound/>}/>
   </>
@@ -223,7 +230,12 @@ export default function App() {
   return (
     <BrowserRouter>
       <ErrorBoundary>
-        {user ? <AppShell user={user}/> : (
+        {user ? (
+          <>
+            <AppShell user={user}/>
+            <ReminderEngine uid={user.uid}/>
+          </>
+        ) : (
           <Routes><Route path="*" element={<Auth/>}/></Routes>
         )}
       </ErrorBoundary>

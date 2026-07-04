@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { collection, addDoc, onSnapshot, query, orderBy, serverTimestamp, doc, updateDoc, deleteDoc, where } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import TopicItem from "../components/TopicItem";
+import ScheduleBar from "../components/ScheduleBar";
 import { TopicSkeletonList } from "../components/Skeletons";
 import Onboarding from "../components/Onboarding";
 import { showToast } from "../lib/toast";
@@ -71,17 +72,32 @@ export default function Home({ user, activeTopicId }) {
  const deleteTopic = async (id) => {
     const { getDocs } = await import("firebase/firestore");
 
+    // Also clean up any reminders/schedule entries linked to a topic —
+    // otherwise they're left pointing at a topic that no longer exists.
+    const cleanupLinked = async (topicId) => {
+      const [remSnap, schedSnap] = await Promise.all([
+        getDocs(query(collection(db,"users",user.uid,"reminders"), where("topicId","==",topicId))),
+        getDocs(query(collection(db,"users",user.uid,"schedule"),  where("topicId","==",topicId))),
+      ]);
+      await Promise.all([
+        ...remSnap.docs.map(d => deleteDoc(doc(db,"users",user.uid,"reminders",d.id))),
+        ...schedSnap.docs.map(d => deleteDoc(doc(db,"users",user.uid,"schedule",d.id))),
+      ]);
+    };
+
     // Delete subtopics (and their resources) first
     const subSnap = await getDocs(query(collection(db,"users",user.uid,"topics"), where("parentId","==",id)));
     await Promise.all(subSnap.docs.map(async (subDoc) => {
       const subResSnap = await getDocs(collection(db,"users",user.uid,"topics",subDoc.id,"resources"));
       await Promise.all(subResSnap.docs.map(r => deleteDoc(doc(db,"users",user.uid,"topics",subDoc.id,"resources",r.id))));
+      await cleanupLinked(subDoc.id);
       await deleteDoc(doc(db,"users",user.uid,"topics",subDoc.id));
     }));
 
     // Delete the topic's own resources, then the topic itself
     const snap = await getDocs(collection(db,"users",user.uid,"topics",id,"resources"));
     await Promise.all(snap.docs.map(d => deleteDoc(doc(db,"users",user.uid,"topics",id,"resources",d.id))));
+    await cleanupLinked(id);
     await deleteDoc(doc(db,"users",user.uid,"topics",id));
     setDelModal(null); setMenu(null); showToast("🗑️ Deleted");
   };
@@ -116,6 +132,16 @@ export default function Home({ user, activeTopicId }) {
           <h1>Chatself</h1>
         </div>
         <div style={{display:"flex",alignItems:"center",gap:6}}>
+          <button className="btn-icon" onClick={() => navigate("/progress")} title="Study Progress">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round">
+              <line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>
+            </svg>
+          </button>
+          <button className="btn-icon" onClick={() => navigate("/routine")} title="Class Routine">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round">
+              <rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>
+            </svg>
+          </button>
           <button className="btn-icon" onClick={() => navigate("/ai")} title="AI Assistant" style={{fontSize:17}}>
             ✨       
             </button>
@@ -137,6 +163,8 @@ export default function Home({ user, activeTopicId }) {
           {search && <button className="search-clear" onClick={()=>setSearch("")}>✕</button>}
         </div>
       </div>
+
+      <ScheduleBar uid={user.uid} topics={topics}/>
 
       <div className="topic-list">
         {topicsLoading && <TopicSkeletonList count={6}/>}
@@ -189,6 +217,10 @@ export default function Home({ user, activeTopicId }) {
         <button className="nav-item" onClick={()=>navigate("/search", { replace: true })}>
           <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           Search
+        </button>
+        <button className="nav-item" onClick={()=>navigate("/progress", { replace: true })}>
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          Progress
         </button>
         <button className="nav-item" onClick={()=>navigate("/profile", { replace: true })}>
           <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
