@@ -20,6 +20,7 @@ export default function ScheduleModal({ uid, topics, customTopicNames = [], edit
   const [dayOfWeek, setDayOfWeek] = useState(editItem?.dayOfWeek ?? new Date().getDay());
   const [date, setDate]         = useState(editItem?.date || localToday());
   const [time, setTime]         = useState(editItem?.time || "");
+  const [endTime, setEndTime]   = useState(editItem?.endTime || "");
   const [room, setRoom]         = useState(editItem?.room || "");
   const [saving, setSaving]     = useState(false);
 
@@ -29,6 +30,7 @@ export default function ScheduleModal({ uid, topics, customTopicNames = [], edit
     if (useCustom ? !customName.trim() : !topicId) { showToast("❌ Pick or type a topic/course"); return; }
     if (type === "class" && recurring && dayOfWeek == null) { showToast("❌ Pick a day"); return; }
     if (!(type === "class" && recurring) && !date) { showToast("❌ Pick a date"); return; }
+    if (type === "class" && time && endTime && time === endTime) { showToast("⚠️ Start and end time can't be the same"); return; }
 
     setSaving(true);
     const data = {
@@ -40,6 +42,7 @@ export default function ScheduleModal({ uid, topics, customTopicNames = [], edit
       topicBg: useCustom ? "#ECEFF1" : (topic?.bg || "#E1F5EE"),
       room: room.trim() || null,
       time: time || null,
+      endTime: (type === "class" && endTime) ? endTime : null,
       recurring: type === "class" ? recurring : false,
       dayOfWeek: (type === "class" && recurring) ? dayOfWeek : null,
       date: (type === "class" && recurring) ? null : date,
@@ -173,12 +176,22 @@ export default function ScheduleModal({ uid, topics, customTopicNames = [], edit
             <input type="time" value={time} onChange={e=>setTime(e.target.value)}
               style={{width:"100%",padding:"11px 12px",borderRadius:"var(--r-sm)",border:"1.5px solid var(--border)",background:"var(--bg2)",color:"var(--text)",fontSize:13.5,boxSizing:"border-box"}}/>
           </div>
+          {type === "class" && (
+            <div style={{flex:1}}>
+              <p style={{fontSize:11,fontWeight:700,color:"var(--text4)",textTransform:"uppercase",letterSpacing:1,marginBottom:8}}>End time (optional)</p>
+              <input type="time" value={endTime} onChange={e=>setEndTime(e.target.value)}
+                style={{width:"100%",padding:"11px 12px",borderRadius:"var(--r-sm)",border:"1.5px solid var(--border)",background:"var(--bg2)",color:"var(--text)",fontSize:13.5,boxSizing:"border-box"}}/>
+            </div>
+          )}
           <div style={{flex:1}}>
             <p style={{fontSize:11,fontWeight:700,color:"var(--text4)",textTransform:"uppercase",letterSpacing:1,marginBottom:8}}>Room (optional)</p>
             <input placeholder="e.g. 301" value={room} onChange={e=>setRoom(e.target.value)}
               style={{width:"100%",padding:"11px 12px",borderRadius:"var(--r-sm)",border:"1.5px solid var(--border)",background:"var(--bg2)",color:"var(--text)",fontSize:13.5,boxSizing:"border-box"}}/>
           </div>
         </div>
+        {type === "class" && (
+          <p style={{fontSize:11,color:"var(--text4)",marginTop:-10,marginBottom:16}}>Add an end time so this class shows as "NOW" on the home screen until it actually finishes.</p>
+        )}
 
         <div className="modal-actions">
           {editItem ? (

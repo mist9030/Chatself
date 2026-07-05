@@ -38,6 +38,45 @@ export function isUpcoming(item, now = new Date()) {
   return occ ? occ.getTime() >= now.getTime() : false;
 }
 
+function timeToMins(t) {
+  if (!t) return null;
+  const [h, m] = t.split(":").map(Number);
+  return h * 60 + m;
+}
+
+// Only a "class"-type schedule entry (added via the stats-bar's own quick-add,
+// as opposed to a Routine slot) can have a duration — CT/assignment/report are
+// point-in-time deadlines, not spans. Mirrors lib/routine.js's routineIsOngoing,
+// including the overnight (end time past midnight) case.
+export function isOngoing(item, now = new Date()) {
+  if (item.type !== "class" || !item.time || !item.endTime) return false;
+  const s = timeToMins(item.time), e = timeToMins(item.endTime);
+  if (s == null || e == null || s === e) return false;
+  const mins = now.getHours() * 60 + now.getMinutes();
+
+  const isoDate = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const occursOn = (dayIdx, dateStr) =>
+    (item.recurring && item.dayOfWeek != null) ? item.dayOfWeek === dayIdx : item.date === dateStr;
+
+  if (s < e) return occursOn(now.getDay(), isoDate(now)) && s <= mins && mins < e;
+
+  // Overnight window
+  if (mins >= s) return occursOn(now.getDay(), isoDate(now));
+  if (mins < e) {
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    return occursOn(yesterday.getDay(), isoDate(yesterday));
+  }
+  return false;
+}
+
+export function todayOccurrenceStart(item, now = new Date()) {
+  const [h, m] = (item.time || "00:00").split(":").map(Number);
+  const d = new Date(now);
+  d.setHours(h, m, 0, 0);
+  return d;
+}
+
 // Format an already-computed occurrence Date into "Today, 3:00 PM" /
 // "Tomorrow" / "Mon" / "Jul 15" style text. Split out from formatWhen()
 // so callers with their own occurrence logic (e.g. ScheduleBar merging in

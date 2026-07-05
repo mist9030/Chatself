@@ -4,7 +4,7 @@ import { collection, addDoc, onSnapshot, query, orderBy,
          deleteDoc, doc, updateDoc, serverTimestamp } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { showToast } from "../lib/toast";
-import { routineOccursOnDay, routineIsRecurring } from "../lib/routine";
+import { routineOccursOnDay, routineIsRecurring, routineIsOngoing } from "../lib/routine";
 
 const DAYS  = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 const DAYS_FULL = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
@@ -87,8 +87,11 @@ export default function Routine() {
     if (!form.subject.trim()) { showToast("⚠️ Subject name required"); return; }
     if (form.recurring && form.days.length === 0) { showToast("⚠️ Select at least one day"); return; }
     if (!form.recurring && !form.date) { showToast("⚠️ Pick a date"); return; }
-    if (timeToMins(form.startTime) >= timeToMins(form.endTime)) {
-      showToast("⚠️ End time must be after start time"); return;
+    // Overnight classes (e.g. 11:33 PM → 12:04 AM) are valid — end "before"
+    // start just means it wraps past midnight. Only a genuine zero-duration
+    // slot (same start and end) is invalid.
+    if (timeToMins(form.startTime) === timeToMins(form.endTime)) {
+      showToast("⚠️ Start and end time can't be the same"); return;
     }
     const data = { ...form, subject: form.subject.trim(),
       room: form.room.trim(), teacher: form.teacher.trim(),
@@ -122,8 +125,7 @@ export default function Routine() {
   const todayIdx = now.getDay();
   const todayStr = localToday();
   const occursToday = (s) => routineIsRecurring(s) ? !!s.days?.includes(todayIdx) : s.date === todayStr;
-  const isOngoing = (s) => occursToday(s) &&
-    timeToMins(s.startTime) <= nowMins && nowMins < timeToMins(s.endTime);
+  const isOngoing = (s) => routineIsOngoing(s, now);
   const isUpcoming = (s) => occursToday(s) &&
     timeToMins(s.startTime) > nowMins &&
     timeToMins(s.startTime) - nowMins <= 60;

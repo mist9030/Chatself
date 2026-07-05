@@ -2,8 +2,8 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { collection, onSnapshot } from "firebase/firestore";
 import { db } from "../firebase";
-import { SCHEDULE_TYPES, nextOccurrence, isUpcoming, formatOccurrence } from "../lib/schedule";
-import { routineIsRecurring, routineNextOccurrence, routineIsUpcoming } from "../lib/routine";
+import { SCHEDULE_TYPES, nextOccurrence, isUpcoming, formatOccurrence, isOngoing, todayOccurrenceStart } from "../lib/schedule";
+import { routineIsRecurring, routineNextOccurrence, routineIsUpcoming, routineIsOngoing, routineTodayStart, routineTodayEnd } from "../lib/routine";
 import ScheduleModal from "./ScheduleModal";
 
 export default function ScheduleBar({ uid, topics }) {
@@ -35,35 +35,43 @@ export default function ScheduleBar({ uid, topics }) {
   }, []);
 
   // Only surface the next 2 upcoming routine classes in this compact bar —
-  // the full day/week is one tap away on the Routine page. As each class's
-  // time passes, its occurrence recalculates past "now" and drops out of
-  // this top-2, so the next one automatically slides in (re-evaluated every
-  // 60s via the `now` tick above).
-  const routineUpcoming = routineSlots
-    .filter(s => routineIsUpcoming(s, now))
-    .map(s => ({
-      id: `routine-${s.id}`, type: "class",
-      title: routineIsRecurring(s) ? "🔁 Every week" : "🔂 One-time",
-      topicId: null, topicName: s.subject, topicEmoji: "🏫", topicBg: null,
-      room: s.room, time: s.startTime,
-      _occ: routineNextOccurrence(s, now), _kind: "routine",
-    }))
+  // the full day/week is one tap away on the Routine page. A class that's
+  // currently ONGOING (between startTime and endTime) is pinned in place
+  // instead of being recalculated to next week's occurrence the instant its
+  // start time passes — otherwise it would vanish mid-class and get replaced
+  // by whatever comes next, even though it isn't actually over yet. Once
+  // endTime passes, it naturally falls through to the normal "next
+  // occurrence" logic below (re-evaluated every 60s via the `now` tick above).
+  const routineAll = routineSlots
+    .filter(s => routineIsUpcoming(s, now) || routineIsOngoing(s, now))
+    .map(s => {
+      const ongoing = routineIsOngoing(s, now);
+      return {
+        id: `routine-${s.id}`, type: "class",
+        title: routineIsRecurring(s) ? "🔁 Every week" : "🔂 One-time",
+        topicId: null, topicName: s.subject, topicEmoji: "🏫", topicBg: null,
+        room: s.room, time: s.startTime, endTime: s.endTime,
+        _occ: ongoing ? routineTodayStart(s, now) : routineNextOccurrence(s, now),
+        _kind: "routine", _ongoing: ongoing,
+      };
+    })
     .filter(it => it._occ)
-    .sort((a,b) => a._occ - b._occ)
-    .slice(0, 2);
+    .sort((a,b) => (b._ongoing - a._ongoing) || (a._occ - b._occ)); // ongoing class(es) first, then soonest-first
 
-  const moreRoutineCount = Math.max(0,
-    routineSlots.filter(s => routineIsUpcoming(s, now) && routineNextOccurrence(s, now)).length - routineUpcoming.length
-  );
+  const routineUpcoming = routineAll.slice(0, 2);
+  const moreRoutineCount = Math.max(0, routineAll.length - routineUpcoming.length);
 
   const upcoming = [
     ...items
-      .filter(it => isUpcoming(it, now))
-      .map(it => ({ ...it, _occ: nextOccurrence(it, now), _kind: "schedule" })),
+      .filter(it => isUpcoming(it, now) || isOngoing(it, now))
+      .map(it => {
+        const ongoing = isOngoing(it, now);
+        return { ...it, _occ: ongoing ? todayOccurrenceStart(it, now) : nextOccurrence(it, now), _kind: "schedule", _ongoing: ongoing };
+      }),
     ...routineUpcoming,
   ]
     .filter(it => it._occ) // drop anything with no computable occurrence (e.g. a slot mid-edit)
-    .sort((a,b) => a._occ - b._occ);
+    .sort((a,b) => (b._ongoing - a._ongoing) || (a._occ - b._occ));
 
   const openTopic = (it) => {
     if (!it.topicId) return;
@@ -100,6 +108,9 @@ export default function ScheduleBar({ uid, topics }) {
           const urgent = it._occ && (it._occ.getTime() - now.getTime()) <= 24*3600000;
           const timeStr = it.time ? it._occ.toLocaleTimeString("en", { hour:"numeric", minute:"2-digit" }) : "";
           const isRoutine = it._kind === "routine";
+          const endTimeStr = it._ongoing && it.endTime
+            ? routineTodayEnd({ endTime: it.endTime }, now).toLocaleTimeString("en", { hour:"numeric", minute:"2-digit" })
+            : "";
           return (
             <div key={it.id} onClick={()=> isRoutine ? navigate("/routine") : setModalItem(it)}
               style={{
@@ -110,7 +121,7 @@ export default function ScheduleBar({ uid, topics }) {
               <div style={{display:"flex",alignItems:"center",gap:5,marginBottom:6}}>
                 <span style={{fontSize:14}}>{meta.icon}</span>
                 <span style={{fontSize:10.5,fontWeight:800,color:meta.color,textTransform:"uppercase",letterSpacing:0.5}}>{meta.short}</span>
-                {urgent && <span style={{fontSize:9,fontWeight:800,color:"#fff",background:meta.color,padding:"1px 6px",borderRadius:8,marginLeft:"auto"}}>SOON</span>}
+                {urgent && <span style={{fontSize:9,fontWeight:800,color:"#fff",background:meta.color,padding:"1px 6px",borderRadius:8,marginLeft:"auto"}}>{it._ongoing ? "NOW" : "SOON"}</span>}
               </div>
               {/* Topic / subject name — the main thing at a glance */}
               <p onClick={isRoutine ? undefined : (e)=>{e.stopPropagation();openTopic(it);}}
@@ -122,7 +133,7 @@ export default function ScheduleBar({ uid, topics }) {
                 {it.title}
               </p>
               <p style={{fontSize:11.5,fontWeight:700,color:meta.color,marginTop:5}}>
-                {formatOccurrence(it._occ, now, timeStr)}{it.room ? ` · Room ${it.room}` : ""}
+                {it._ongoing ? `Ongoing${endTimeStr ? ` · until ${endTimeStr}` : ""}` : formatOccurrence(it._occ, now, timeStr)}{it.room ? ` · Room ${it.room}` : ""}
               </p>
             </div>
           );

@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { flushSync } from "react-dom";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import {
-  collection, addDoc, onSnapshot, query, orderBy,
+  collection, addDoc, onSnapshot, query, orderBy, where,
   serverTimestamp, doc, updateDoc, increment, deleteDoc, getDocs, getDoc
 } from "firebase/firestore";
 import { auth, db } from "../firebase";
@@ -16,7 +16,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 import { getStorageConfig } from "../lib/cloudinary";
-import { createReminder, relinkReminder } from "../lib/reminders";
+import { createReminder, relinkReminder, markReminderDone, rescheduleReminder } from "../lib/reminders";
 
 function timeStr(ts) {
   if (!ts) return "";
@@ -304,9 +304,10 @@ function ClassLabelModal({ existingLabels, currentLabel, onSave, onRemove, onClo
 }
 
 // ── Set Reminder — date + time picker, linked to this resource ─────────────
-function ReminderPickerModal({ defaultText, onSave, onClose }) {
-  const now = new Date();
-  now.setMinutes(now.getMinutes() - now.getTimezoneOffset() + 30); // default: 30 min from now, local time
+function ReminderPickerModal({ defaultText, defaultDueAt, title, onSave, onClose }) {
+  const now = defaultDueAt ? new Date(defaultDueAt) : new Date();
+  if (!defaultDueAt) now.setMinutes(now.getMinutes() - now.getTimezoneOffset() + 30); // default: 30 min from now, local time
+  else now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
   const [text, setText] = useState(defaultText || "");
   const [date, setDate]  = useState(now.toISOString().slice(0,10));
   const [time, setTime]  = useState(now.toISOString().slice(11,16));
@@ -347,7 +348,7 @@ function ReminderPickerModal({ defaultText, onSave, onClose }) {
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-sheet" onClick={e=>e.stopPropagation()}>
         <div className="modal-handle"/>
-        <div className="modal-title">⏰ Set Reminder</div>
+        <div className="modal-title">{title || "⏰ Set Reminder"}</div>
 
         <input
           className="modal-input"
@@ -375,7 +376,7 @@ function ReminderPickerModal({ defaultText, onSave, onClose }) {
         </div>
 
         <button className="btn-create" style={{width:"100%"}} onClick={handleSave} disabled={saving}>
-          {saving ? "Saving…" : "Save Reminder"}
+          {saving ? "Saving…" : title ? "Reschedule" : "Save Reminder"}
         </button>
       </div>
     </div>
@@ -827,7 +828,7 @@ function GroupImageViewer({
 }
 
 // ── PC right-click context menu ───────────────────────────────────────────────
-function PcContextMenu({ x, y, res, onClose, onSelect, onEdit, onStar, onPin, onTag, onReminder, onSession, onClassLabel, onMove, onCopy, onCopyText, onCopyImg, onShare, onDownload, onDelete, onOpenLink, onCopyCaption, onRename }) {
+function PcContextMenu({ x, y, res, onClose, onSelect, onEdit, onStar, onPin, onTag, onReminder, onMarkReminderDone, reminder, onSession, onClassLabel, onMove, onCopy, onCopyText, onCopyImg, onShare, onDownload, onDelete, onOpenLink, onCopyCaption, onRename }) {
   const ref = useRef(null);
 
   useEffect(() => {
@@ -875,7 +876,8 @@ function PcContextMenu({ x, y, res, onClose, onSelect, onEdit, onStar, onPin, on
       {item(<Ico path="M5 19a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v1" path2="M12 12v6m3-3H9"/>, "Move to topic", onMove)}
       {item(<Ico rect={[9,9,13,13,2]} path="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>, "Copy to topic", onCopy)}
       {item(<Ico path="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" line={[7,7,7.01,7]}/>, "Add tag", onTag)}
-      {item(<Ico circle={[12,12,10]} polyline="12 6 12 12 16 14"/>, "Set reminder", onReminder)}
+      {item(<Ico circle={[12,12,10]} polyline="12 6 12 12 16 14"/>, reminder ? "Reschedule reminder" : "Set reminder", onReminder)}
+      {reminder && item(<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="var(--green)" strokeWidth="2.3" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>, "✅ Mark reminder done", onMarkReminderDone)}
       {item(<span style={{fontSize:15}}>🗓️</span>, "Label session", onSession)}
       {item(<span style={{fontSize:15}}>📚</span>, res.classLabel ? `Class: ${res.classLabel}` : "Add Class Label", onClassLabel)}
       {item(
@@ -1120,7 +1122,7 @@ function AudioPlayerBubble({ res }) {
 // Fix #7: Groups same-groupId resources into a single gallery card
 // Fix: Full swipe-to-navigate image viewer
 // ── Group context menu (whole group actions) ──────────────────────────────────
-function GroupContextMenu({ x, y, items, onClose, onSelectAll, onShare, onDownloadAll, onDelete, onMove, onFavorite, isFav, onCopyCaption, onSession }) {
+function GroupContextMenu({ x, y, items, onClose, onSelectAll, onShare, onDownloadAll, onDelete, onMove, onCopyToTopic, onFavorite, isFav, onPin, isPinned, onTag, onReminder, onMarkReminderDone, reminder, onClassLabel, onCopyCaption, onSession }) {
   const ref = useRef(null);
   useEffect(() => {
     if (ref.current) {
@@ -1162,8 +1164,17 @@ function GroupContextMenu({ x, y, items, onClose, onSelectAll, onShare, onDownlo
       {row(<Ico polyline="9 11 12 14 22 4" path="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>, `Select all (${items.length})`, onSelectAll)}
       <div className="pc-ctx-sep"/>
       {row(<svg viewBox="0 0 24 24" width="15" height="15" fill={isFav?"#f59e0b":"none"} stroke={isFav?"#f59e0b":"currentColor"} strokeWidth="2" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>, isFav?"Remove favorites":"Favorite all", onFavorite)}
+      {row(
+        <svg viewBox="0 0 24 24" width="15" height="15" fill={isPinned?"var(--green)":"none"} stroke={isPinned?"var(--green)":"currentColor"} strokeWidth="2" strokeLinecap="round"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17z"/></svg>,
+        isPinned ? "Unpin all" : "Pin all to top", onPin
+      )}
       {row(<Ico path="M5 19a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v1" path2="M12 12v6m3-3H9"/>, "Move to topic", onMove)}
+      {row(<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>, "Copy to topic", onCopyToTopic)}
+      {row(<Ico path="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" line={[7,7,7.01,7]}/>, "Add tag to all", onTag)}
+      {row(<Ico circle={[12,12,10]} polyline="12 6 12 12 16 14"/>, reminder ? "Reschedule reminder" : "Set reminder", onReminder)}
+      {reminder && row(<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="var(--green)" strokeWidth="2.3" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>, "✅ Mark reminder done", onMarkReminderDone)}
       {onSession && row(<span style={{fontSize:14}}>🗓️</span>, "Label session", onSession)}
+      {row(<span style={{fontSize:14}}>📚</span>, "Add Class Label", onClassLabel)}
       {row(<Ico circle={[18,5,3]} circle2={[6,12,3]} circle3={[18,19,3]}/>, "Share all", onShare)}
       {row(<Ico path="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" polyline="7 10 12 15 17 10" line={[12,15,12,3]}/>, "Download all", onDownloadAll)}
       {onCopyCaption && row(<Ico path="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>, "Copy caption", onCopyCaption)}
@@ -1174,7 +1185,7 @@ function GroupContextMenu({ x, y, items, onClose, onSelectAll, onShare, onDownlo
 }
 
 // ── Single-file context menu (inside a group) ─────────────────────────────────
-function FileContextMenu({ x, y, file, onClose, onOpen, onDownload, onShare, onCopy, onRename, onMove, onFavorite, onDelete, isFav }) {
+function FileContextMenu({ x, y, file, onClose, onOpen, onDownload, onShare, onCopy, onCopyLink, onScan, onRename, onMove, onCopyToTopic, onFavorite, onPin, onTag, onReminder, onMarkReminderDone, reminder, onSession, onClassLabel, onDelete, isFav }) {
   const ref = useRef(null);
   useEffect(() => {
     if (ref.current) {
@@ -1216,8 +1227,21 @@ function FileContextMenu({ x, y, file, onClose, onOpen, onDownload, onShare, onC
       <div className="pc-ctx-sep"/>
       {row2(<svg viewBox="0 0 24 24" width="15" height="15" fill={isFav?"#f59e0b":"none"} stroke={isFav?"#f59e0b":"currentColor"} strokeWidth="2" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>, isFav?"Remove favorite":"Favorite", onFavorite)}
       {row2(<Ico2 path="M5 19a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v1" path2="M12 12v6m3-3H9"/>, "Move to topic", onMove)}
+      {row2(<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>, "Copy to topic", onCopyToTopic)}
+      {row2(<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>, "Add tag", onTag)}
+      {row2(<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>, reminder ? "Reschedule reminder" : "Set reminder", onReminder)}
+      {reminder && row2(<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="var(--green)" strokeWidth="2.3" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>, "✅ Mark reminder done", onMarkReminderDone)}
+      {row2(<span style={{fontSize:15}}>🗓️</span>, "Label session", onSession)}
+      {row2(<span style={{fontSize:15}}>📚</span>, file.classLabel ? `Class: ${file.classLabel}` : "Add Class Label", onClassLabel)}
       {row2(<Ico2 path="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" path2="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>, "Rename", onRename)}
-      {row2(<Ico2 path="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" path2="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>, "Copy link", onCopy)}
+      {row2(
+        <svg viewBox="0 0 24 24" width="15" height="15" fill={file.isPinned?"var(--green)":"none"} stroke={file.isPinned?"var(--green)":"currentColor"} strokeWidth="2" strokeLinecap="round"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17z"/></svg>,
+        file.isPinned ? "Unpin" : "Pin to top", onPin
+      )}
+      <div className="pc-ctx-sep"/>
+      {file.type==="image" && row2(<Ico2 path="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" path2="M9 9h13v13H9z"/>, "Copy image", onCopy)}
+      {row2(<Ico2 path="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" path2="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>, file.type==="image" ? "Copy image link" : "Copy link", onCopyLink)}
+      {file.type==="image" && row2(<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="12" y1="7" x2="12" y2="17"/></svg>, "Scan & select text", onScan)}
       <div className="pc-ctx-sep"/>
       {item("🗑️", "Delete", onDelete, true)}
     </div>
@@ -1225,7 +1249,7 @@ function FileContextMenu({ x, y, file, onClose, onOpen, onDownload, onShare, onC
 }
 
 // ── Group action bottom sheet (mobile long-press on group) ────────────────────
-function GroupActionSheet({ items, onClose, onSelectAll, onShare, onDownloadAll, onDelete, onMove, onFavorite, isFav, onCopyCaption, onSession }) {
+function GroupActionSheet({ items, onClose, onSelectAll, onShare, onDownloadAll, onDelete, onMove, onCopyToTopic, onFavorite, isFav, onPin, isPinned, onTag, onReminder, onMarkReminderDone, reminder, onClassLabel, onCopyCaption, onSession }) {
   const Row = ({ icon, label, onClick, danger }) => (
     <div className={`as-row${danger?" as-row-danger":""}`} onClick={() => { onClick(); onClose(); }}>
       <span className="as-icon">{icon}</span>
@@ -1249,8 +1273,14 @@ function GroupActionSheet({ items, onClose, onSelectAll, onShare, onDownloadAll,
         <div className="as-list">
           <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>} label="Select all files" onClick={onSelectAll}/>
           <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill={isFav?"#f59e0b":"none"} stroke={isFav?"#f59e0b":"currentColor"} strokeWidth="2" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>} label={isFav?"Remove favorites":"Add to favorites"} onClick={onFavorite}/>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill={isPinned?"var(--green)":"none"} stroke={isPinned?"var(--green)":"currentColor"} strokeWidth="2" strokeLinecap="round"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17z"/></svg>} label={isPinned?"Unpin all":"Pin all to top"} onClick={onPin}/>
           <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 19a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v1"/><path d="M12 12v6m3-3H9"/></svg>} label="Move to topic" onClick={onMove}/>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>} label="Copy to topic" onClick={onCopyToTopic}/>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>} label="Add tag to all" onClick={onTag}/>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>} label={reminder ? "Reschedule reminder" : "Set reminder"} onClick={onReminder}/>
+          {reminder && <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="var(--green)" strokeWidth="2.3" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>} label="✅ Mark reminder done" onClick={onMarkReminderDone}/>}
           {onSession && <Row icon={<span style={{fontSize:15}}>🗓️</span>} label="Label session" onClick={onSession}/>}
+          <Row icon={<span style={{fontSize:15}}>📚</span>} label="Add Class Label" onClick={onClassLabel}/>
           <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>} label="Share all" onClick={onShare}/>
           <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>} label="Download all" onClick={onDownloadAll}/>
           {onCopyCaption && (
@@ -1265,7 +1295,7 @@ function GroupActionSheet({ items, onClose, onSelectAll, onShare, onDownloadAll,
 }
 
 // ── Single-file action sheet (mobile long-press on one file inside group) ─────
-function FileActionSheet({ file, onClose, onOpen, onDownload, onShare, onCopy, onRename, onMove, onFavorite, onDelete, isFav }) {
+function FileActionSheet({ file, onClose, onOpen, onDownload, onShare, onCopy, onCopyLink, onScan, onRename, onMove, onCopyToTopic, onFavorite, onPin, onTag, onReminder, onMarkReminderDone, reminder, onSession, onClassLabel, onDelete, isFav }) {
   const [renaming, setRenaming] = useState(false);
   const [newName,  setNewName]  = useState(file.fileName || "");
 
@@ -1326,12 +1356,25 @@ function FileActionSheet({ file, onClose, onOpen, onDownload, onShare, onCopy, o
           <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>} label="Open" onClick={onOpen}/>
           <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>} label="Download" onClick={onDownload}/>
           <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>} label="Share" onClick={onShare}/>
-          <Row icon={file.type==="image"
-            ? <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-            : <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>}
-            label={file.type==="image"?"Copy image":"Copy link"} onClick={onCopy}/>
+          {file.type==="image" && (
+            <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>}
+              label="Copy image" onClick={onCopy}/>
+          )}
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>}
+            label={file.type==="image"?"Copy image link":"Copy link"} onClick={onCopyLink}/>
+          {file.type==="image" && (
+            <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="12" y1="7" x2="12" y2="17"/></svg>}
+              label="Scan & select text" onClick={onScan}/>
+          )}
           <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill={isFav?"#f59e0b":"none"} stroke={isFav?"#f59e0b":"currentColor"} strokeWidth="2" strokeLinecap="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>} label={isFav?"Remove favorite":"Add to favorites"} onClick={onFavorite}/>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill={file.isPinned?"var(--green)":"none"} stroke={file.isPinned?"var(--green)":"currentColor"} strokeWidth="2" strokeLinecap="round"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17z"/></svg>} label={file.isPinned?"Unpin":"Pin to top"} onClick={onPin}/>
           <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M5 19a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 3h9a2 2 0 0 1 2 2v1"/><path d="M12 12v6m3-3H9"/></svg>} label="Move to topic" onClick={onMove}/>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>} label="Copy to topic" onClick={onCopyToTopic}/>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>} label="Add tag" onClick={onTag}/>
+          <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>} label={reminder ? "Reschedule reminder" : "Set reminder"} onClick={onReminder}/>
+          {reminder && <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="var(--green)" strokeWidth="2.3" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>} label="✅ Mark reminder done" onClick={onMarkReminderDone}/>}
+          <Row icon={<span style={{fontSize:15}}>🗓️</span>} label="Label session" onClick={onSession}/>
+          <Row icon={<span style={{fontSize:15}}>📚</span>} label={file.classLabel ? `Class: ${file.classLabel}` : "Add Class Label"} onClick={onClassLabel}/>
           <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>} label="Rename" onClick={() => { setRenaming(true); }} />
           <Row icon={<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>} label="Delete" onClick={onDelete} danger/>
         </div>
@@ -1342,13 +1385,33 @@ function FileActionSheet({ file, onClose, onOpen, onDownload, onShare, onCopy, o
 }
 
 // ── GroupBubble — WhatsApp-style gallery for multi-file uploads ───────────────
-function GroupBubble({ items, topicId, uid, onDelete, selectedIds, onSelect, selectionMode, allImagesFlat = [], allSessions = [] }) {
+function GroupBubble({ items, topicId, uid, topicName, topicEmoji, topicBg, onDelete, selectedIds, onSelect, selectionMode, allImagesFlat = [], allSessions = [], allClassLabels = [], topicReminders = [] }) {
   const [previewIdx, setPreviewIdx] = useState(null);
   const [groupMenu, setGroupMenu]   = useState(null);   // { x, y } | "sheet"
   const [fileMenu,  setFileMenu]    = useState(null);   // { file, x, y } | { file, sheet:true }
   const [moveModal, setMoveModal]   = useState(null);   // file | "group"
   const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
   const [sessionModal, setSessionModal] = useState(false);
+  // ── Per-file modals (parity with the single-resource action sheet) ──────────
+  const [copyModal, setCopyModal]               = useState(null); // file → copy to topic
+  const [fileTagModal, setFileTagModal]         = useState(null); // file
+  const [fileReminderModal, setFileReminderModal] = useState(null); // file
+  const [fileSessionModal, setFileSessionModal] = useState(null); // file (per-file, distinct from whole-group sessionModal above)
+  const [fileClassLabelModal, setFileClassLabelModal] = useState(null); // file
+  const [scanUrl, setScanUrl]                   = useState(null); // image url for OCR scan
+  // ── Whole-group bulk modals ──────────────────────────────────────────────────
+  const [bulkCopyOpen, setBulkCopyOpen]         = useState(false); // copy all files to topic
+  const [groupTagModal, setGroupTagModal]       = useState(false); // add tag to all
+  const [groupReminderModal, setGroupReminderModal] = useState(false); // reminder for all
+  const [groupClassLabelModal, setGroupClassLabelModal] = useState(false); // class label for all
+
+  const groupId = items[0]?.groupId;
+  const groupReminder = topicReminders.find(r => r.resourceId === groupId) || null; // whole-group reminder, if any
+  const markGroupReminderDone = async () => {
+    if (!groupReminder) return;
+    await markReminderDone(uid, groupReminder.id);
+    showToast("✅ Reminder marked done");
+  };
 
   const applyGroupSession = async (label, date) => {
     await Promise.all(items.map(it =>
@@ -1535,12 +1598,25 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
     showToast(file.isStarred ? "Star removed" : "⭐ Starred!");
   };
 
+  const pinFile = async (file) => {
+    await updateDoc(doc(db,"users",uid,"topics",topicId,"resources",file.id), { isPinned: !file.isPinned });
+    showToast(file.isPinned ? "Unpinned" : "📌 Pinned!");
+  };
+
   const favoriteGroup = async () => {
     const allStarred = items.every(r => r.isStarred);
     await Promise.all(items.map(r =>
       updateDoc(doc(db,"users",uid,"topics",topicId,"resources",r.id), { isStarred: !allStarred })
     ));
     showToast(allStarred ? "Stars removed" : "⭐ All starred!");
+  };
+
+  const allPinned = items.every(r => r.isPinned);
+  const pinGroup = async () => {
+    await Promise.all(items.map(r =>
+      updateDoc(doc(db,"users",uid,"topics",topicId,"resources",r.id), { isPinned: !allPinned })
+    ));
+    showToast(allPinned ? "Unpinned all" : "📌 All pinned!");
   };
 
   const deleteFile = (file) => { onDelete([file.id]); };
@@ -1721,10 +1797,18 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
         <GroupContextMenu
           x={groupMenu.x} y={groupMenu.y} items={items}
           isFav={allStarred}
+          isPinned={allPinned}
+          reminder={groupReminder}
           onClose={() => setGroupMenu(null)}
           onSelectAll={() => items.forEach(r => onSelect(r.id))}
           onFavorite={favoriteGroup}
+          onPin={pinGroup}
           onMove={() => setBulkMoveOpen(true)}
+          onCopyToTopic={() => setBulkCopyOpen(true)}
+          onTag={() => setGroupTagModal(true)}
+          onReminder={() => setGroupReminderModal(true)}
+          onMarkReminderDone={markGroupReminderDone}
+          onClassLabel={() => setGroupClassLabelModal(true)}
           onSession={() => { setGroupMenu(null); setSessionModal(true); }}
           onShare={shareGroup}
           onDownloadAll={downloadAll}
@@ -1738,10 +1822,18 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
         <GroupActionSheet
           items={items}
           isFav={allStarred}
+          isPinned={allPinned}
+          reminder={groupReminder}
           onClose={() => setGroupMenu(null)}
           onSelectAll={() => items.forEach(r => onSelect(r.id))}
           onFavorite={favoriteGroup}
+          onPin={pinGroup}
           onMove={() => { setGroupMenu(null); setBulkMoveOpen(true); }}
+          onCopyToTopic={() => { setGroupMenu(null); setBulkCopyOpen(true); }}
+          onTag={() => { setGroupMenu(null); setGroupTagModal(true); }}
+          onReminder={() => { setGroupMenu(null); setGroupReminderModal(true); }}
+          onMarkReminderDone={() => { setGroupMenu(null); markGroupReminderDone(); }}
+          onClassLabel={() => { setGroupMenu(null); setGroupClassLabelModal(true); }}
           onSession={() => { setGroupMenu(null); setSessionModal(true); }}
           onShare={shareGroup}
           onDownloadAll={downloadAll}
@@ -1766,22 +1858,31 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
         <FileContextMenu
           x={fileMenu.x} y={fileMenu.y} file={fileMenu.file}
           isFav={fileMenu.file.isStarred}
+          reminder={topicReminders.find(r => r.resourceId === fileMenu.file.id) || null}
           onClose={() => setFileMenu(null)}
           onOpen={() => openFile(fileMenu.file)}
           onDownload={() => dlFile(fileMenu.file)}
           onShare={() => shareFile(fileMenu.file)}
           onCopy={async () => {
-            if (fileMenu.file.type === "image") {
-              const ok = await copyImageToClipboard(fileMenu.file.fileUrl);
-              showToast(ok ? "✅ Image copied!" : "🔗 URL copied");
-            } else {
-              navigator.clipboard.writeText(fileMenu.file.fileUrl || "");
-              showToast("🔗 Link copied!");
-            }
+            const ok = await copyImageToClipboard(fileMenu.file.fileUrl);
+            showToast(ok ? "✅ Image copied!" : "🔗 URL copied");
           }}
+          onCopyLink={() => { navigator.clipboard.writeText(fileMenu.file.fileUrl || ""); showToast("🔗 Link copied!"); }}
+          onScan={() => { setScanUrl(fileMenu.file.fileUrl); setFileMenu(null); }}
           onRename={name => renameFile(fileMenu.file, name)}
           onMove={() => { setMoveModal(fileMenu.file); setFileMenu(null); }}
+          onCopyToTopic={() => { setCopyModal(fileMenu.file); setFileMenu(null); }}
           onFavorite={() => favoriteFile(fileMenu.file)}
+          onPin={() => pinFile(fileMenu.file)}
+          onTag={() => { setFileTagModal(fileMenu.file); setFileMenu(null); }}
+          onReminder={() => { setFileReminderModal(fileMenu.file); setFileMenu(null); }}
+          onMarkReminderDone={async () => {
+            const r = topicReminders.find(rm => rm.resourceId === fileMenu.file.id);
+            if (r) { await markReminderDone(uid, r.id); showToast("✅ Reminder marked done"); }
+            setFileMenu(null);
+          }}
+          onSession={() => { setFileSessionModal(fileMenu.file); setFileMenu(null); }}
+          onClassLabel={() => { setFileClassLabelModal(fileMenu.file); setFileMenu(null); }}
           onDelete={() => deleteFile(fileMenu.file)}
         />
       )}
@@ -1791,22 +1892,30 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
         <FileActionSheet
           file={fileMenu.file}
           isFav={fileMenu.file.isStarred}
+          reminder={topicReminders.find(r => r.resourceId === fileMenu.file.id) || null}
           onClose={() => setFileMenu(null)}
           onOpen={() => openFile(fileMenu.file)}
           onDownload={() => dlFile(fileMenu.file)}
           onShare={() => shareFile(fileMenu.file)}
           onCopy={async () => {
-            if (fileMenu.file.type === "image") {
-              const ok = await copyImageToClipboard(fileMenu.file.fileUrl);
-              showToast(ok ? "✅ Image copied!" : "🔗 URL copied");
-            } else {
-              navigator.clipboard.writeText(fileMenu.file.fileUrl || "");
-              showToast("🔗 Link copied!");
-            }
+            const ok = await copyImageToClipboard(fileMenu.file.fileUrl);
+            showToast(ok ? "✅ Image copied!" : "🔗 URL copied");
           }}
+          onCopyLink={() => { navigator.clipboard.writeText(fileMenu.file.fileUrl || ""); showToast("🔗 Link copied!"); }}
+          onScan={() => { setScanUrl(fileMenu.file.fileUrl); setFileMenu(null); }}
           onRename={name => renameFile(fileMenu.file, name)}
           onMove={() => { setMoveModal(fileMenu.file); }}
+          onCopyToTopic={() => { setCopyModal(fileMenu.file); }}
           onFavorite={() => favoriteFile(fileMenu.file)}
+          onPin={() => pinFile(fileMenu.file)}
+          onTag={() => setFileTagModal(fileMenu.file)}
+          onReminder={() => setFileReminderModal(fileMenu.file)}
+          onMarkReminderDone={async () => {
+            const r = topicReminders.find(rm => rm.resourceId === fileMenu.file.id);
+            if (r) { await markReminderDone(uid, r.id); showToast("✅ Reminder marked done"); }
+          }}
+          onSession={() => setFileSessionModal(fileMenu.file)}
+          onClassLabel={() => setFileClassLabelModal(fileMenu.file)}
           onDelete={() => deleteFile(fileMenu.file)}
         />
       )}
@@ -1816,6 +1925,93 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
         <MoveOrCopyModal mode="move" res={moveModal} uid={uid} currentTopicId={topicId}
           onClose={() => setMoveModal(null)}/>
       )}
+
+      {/* ── Copy single file to topic ── */}
+      {copyModal && (
+        <MoveOrCopyModal mode="copy" res={copyModal} uid={uid} currentTopicId={topicId}
+          onClose={() => setCopyModal(null)}/>
+      )}
+
+      {/* ── Per-file: add tag ── */}
+      {fileTagModal && (
+        <TagModal
+          existingTags={fileTagModal.tags||[]}
+          onAdd={tag => {
+            updateDoc(doc(db,"users",uid,"topics",topicId,"resources",fileTagModal.id), { tags:[...(fileTagModal.tags||[]).filter(x=>x!==tag),tag] });
+            showToast("🏷️ Tag added");
+          }}
+          onClose={()=>setFileTagModal(null)}
+        />
+      )}
+
+      {/* ── Per-file: label session ── */}
+      {fileSessionModal && (
+        <SessionLabelModal
+          existingSessions={allSessions}
+          currentLabel={fileSessionModal.sessionLabel || ""}
+          currentDate={fileSessionModal.sessionDate || ""}
+          onSave={async (label, date) => {
+            await updateDoc(doc(db,"users",uid,"topics",topicId,"resources",fileSessionModal.id), { sessionLabel: label, sessionDate: date });
+            showToast(`🗓️ Labeled "${label}"`);
+          }}
+          onRemove={async () => {
+            await updateDoc(doc(db,"users",uid,"topics",topicId,"resources",fileSessionModal.id), { sessionLabel: null, sessionDate: null });
+            showToast("Label removed");
+          }}
+          onClose={()=>setFileSessionModal(null)}
+        />
+      )}
+
+      {/* ── Per-file: class label ── */}
+      {fileClassLabelModal && (
+        <ClassLabelModal
+          existingLabels={allClassLabels}
+          currentLabel={fileClassLabelModal.classLabel || ""}
+          onSave={async (label) => {
+            await updateDoc(doc(db,"users",uid,"topics",topicId,"resources",fileClassLabelModal.id), { classLabel: label });
+            showToast(`📚 Class: "${label}"`);
+          }}
+          onRemove={async () => {
+            await updateDoc(doc(db,"users",uid,"topics",topicId,"resources",fileClassLabelModal.id), { classLabel: null });
+            showToast("Class label removed");
+          }}
+          onClose={()=>setFileClassLabelModal(null)}
+        />
+      )}
+
+      {/* ── Per-file: set reminder ── */}
+      {fileReminderModal && (() => {
+        const existingFileReminder = topicReminders.find(r => r.resourceId === fileReminderModal.id) || null;
+        return (
+          <ReminderPickerModal
+            title={existingFileReminder ? "⏰ Reschedule Reminder" : undefined}
+            defaultText={existingFileReminder?.text || `Review: ${fileReminderModal.fileName||fileReminderModal.caption||"this file"}`}
+            defaultDueAt={existingFileReminder?.dueAt}
+            onSave={async (text, dueAt) => {
+              if (existingFileReminder) {
+                await rescheduleReminder(uid, existingFileReminder, { text, dueAt });
+                showToast("⏰ Reminder rescheduled!");
+              } else {
+                await createReminder(uid, {
+                  text, dueAt,
+                  topicId, topicName: decodeURIComponent(topicName||"Topic"),
+                  topicEmoji: decodeURIComponent(topicEmoji||"📚"), topicBg: decodeURIComponent(topicBg||"#E1F5EE"),
+                  resourceId: fileReminderModal.id,          // the file's real identity — used for menu matching
+                  scrollId: fileReminderModal.groupId || fileReminderModal.id, // but individual files have no DOM anchor of their own — scroll to the group instead
+                  resourceCaption: fileReminderModal.fileName||fileReminderModal.caption||"",
+                  resourceType: fileReminderModal.type,
+                  classLabel: fileReminderModal.classLabel || null,
+                });
+                showToast("⏰ Reminder set!");
+              }
+            }}
+            onClose={()=>setFileReminderModal(null)}
+          />
+        );
+      })()}
+
+      {/* ── Per-file: scan & select text (image OCR) ── */}
+      {scanUrl && <ScanOverlayModal imageUrl={scanUrl} onClose={()=>setScanUrl(null)}/>}
 
       {/* ── Bulk move whole group ── */}
       {bulkMoveOpen && (
@@ -1833,11 +2029,91 @@ const viewerImages = allImagesFlat.length > 0 ? allImagesFlat : images;
           </div>
         </div>
       )}
+
+      {/* ── Bulk copy whole group to another topic ── */}
+      {bulkCopyOpen && (
+        <div className="modal-overlay" onClick={() => setBulkCopyOpen(false)}>
+          <div className="modal-sheet" onClick={e => e.stopPropagation()}>
+            <div className="modal-handle"/>
+            <div className="modal-title">Copy {items.length} files to…</div>
+            <BulkMoveTopicList
+              mode="copy"
+              uid={uid} currentTopicId={topicId}
+              selectedIds={items.map(r => r.id)}
+              resources={items}
+              onDone={msg => { showToast(msg); setBulkCopyOpen(false); }}
+              onClose={() => setBulkCopyOpen(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* ── Bulk: add tag to all files in group ── */}
+      {groupTagModal && (
+        <TagModal
+          existingTags={[]}
+          onAdd={async tag => {
+            await Promise.all(items.map(it =>
+              updateDoc(doc(db,"users",uid,"topics",topicId,"resources",it.id), { tags:[...(it.tags||[]).filter(x=>x!==tag),tag] })
+            ));
+            showToast(`🏷️ Tagged ${items.length} files`);
+          }}
+          onClose={()=>setGroupTagModal(false)}
+        />
+      )}
+
+      {/* ── Bulk: class label for all files in group ── */}
+      {groupClassLabelModal && (
+        <ClassLabelModal
+          existingLabels={allClassLabels}
+          currentLabel={items[0]?.classLabel || ""}
+          onSave={async (label) => {
+            await Promise.all(items.map(it =>
+              updateDoc(doc(db,"users",uid,"topics",topicId,"resources",it.id), { classLabel: label })
+            ));
+            showToast(`📚 Class: "${label}" set for ${items.length} files`);
+          }}
+          onRemove={async () => {
+            await Promise.all(items.map(it =>
+              updateDoc(doc(db,"users",uid,"topics",topicId,"resources",it.id), { classLabel: null })
+            ));
+            showToast("Class label removed");
+          }}
+          onClose={()=>setGroupClassLabelModal(false)}
+        />
+      )}
+
+      {/* ── Bulk: set ONE reminder for the whole group ── */}
+      {groupReminderModal && (
+        <ReminderPickerModal
+          title={groupReminder ? "⏰ Reschedule Reminder" : undefined}
+          defaultText={groupReminder?.text || `Review ${items.length} files`}
+          defaultDueAt={groupReminder?.dueAt}
+          onSave={async (text, dueAt) => {
+            if (groupReminder) {
+              await rescheduleReminder(uid, groupReminder, { text, dueAt });
+              showToast("⏰ Reminder rescheduled!");
+            } else {
+              await createReminder(uid, {
+                text, dueAt,
+                topicId, topicName: decodeURIComponent(topicName||"Topic"),
+                topicEmoji: decodeURIComponent(topicEmoji||"📚"), topicBg: decodeURIComponent(topicBg||"#E1F5EE"),
+                resourceId: groupId || null,   // the group's DOM anchor is res-{groupId}; scrollId matches automatically
+                resourceCaption: `${items.length} files`,
+                resourceType: "group",
+                classLabel: items[0]?.classLabel || null,
+              });
+              showToast("⏰ Reminder set!");
+            }
+          }}
+          onClose={()=>setGroupReminderModal(false)}
+        />
+      )}
     </>
   );
 }
-// ── Bulk Move — move multiple selected resources to another topic ─────────────
-function BulkMoveTopicList({ uid, currentTopicId, selectedIds, resources, onDone, onClose }) {
+// ── Bulk Move/Copy — move or copy multiple selected resources to another topic ─
+function BulkMoveTopicList({ uid, currentTopicId, selectedIds, resources, onDone, onClose, mode = "move" }) {
   const [topics,  setTopics]  = useState([]);
   const [loading, setLoading] = useState(true);
   const [doing,   setDoing]   = useState(false);
@@ -1856,20 +2132,24 @@ function BulkMoveTopicList({ uid, currentTopicId, selectedIds, resources, onDone
     await Promise.all(toMove.map(async r => {
       const { id: _id, createdAt: _ca, ...data } = r;
       const newRef = await addDoc(collection(db,"users",uid,"topics",dest.id,"resources"), { ...data, createdAt: serverTimestamp() });
-      await deleteDoc(doc(db,"users",uid,"topics",currentTopicId,"resources",r.id));
-      relinkReminder(uid, {
-        oldResourceId: r.id, newResourceId: newRef.id,
-        newTopicId: dest.id, newTopicName: dest.name,
-        newTopicEmoji: dest.emoji, newTopicBg: dest.bg,
-      }).catch(()=>{});
+      if (mode === "move") {
+        await deleteDoc(doc(db,"users",uid,"topics",currentTopicId,"resources",r.id));
+        relinkReminder(uid, {
+          oldResourceId: r.id, newResourceId: newRef.id,
+          newTopicId: dest.id, newTopicName: dest.name,
+          newTopicEmoji: dest.emoji, newTopicBg: dest.bg,
+        }).catch(()=>{});
+      }
     }));
     await updateDoc(doc(db,"users",uid,"topics",dest.id), {
       resourceCount: increment(toMove.length), updatedAt: serverTimestamp(),
     });
-    await updateDoc(doc(db,"users",uid,"topics",currentTopicId), {
-      resourceCount: increment(-toMove.length), updatedAt: serverTimestamp(),
-    });
-    onDone(`✅ Moved ${toMove.length} item${toMove.length>1?"s":""} to ${dest.name}`);
+    if (mode === "move") {
+      await updateDoc(doc(db,"users",uid,"topics",currentTopicId), {
+        resourceCount: increment(-toMove.length), updatedAt: serverTimestamp(),
+      });
+    }
+    onDone(`✅ ${mode==="move"?"Moved":"Copied"} ${toMove.length} item${toMove.length>1?"s":""} to ${dest.name}`);
   };
 
   const filtered = topics.filter(t=>t.name.toLowerCase().includes(search.toLowerCase()));
@@ -1997,7 +2277,7 @@ function MoveOrCopyModal({ mode, res, uid, currentTopicId, onClose }) {
 }
 
 // ── Resource bubble ───────────────────────────────────────────────────────────
-function ResourceBubble({ res, topicId, uid, topicName, topicEmoji, topicBg, allSessions = [], allClassLabels = [], onDelete, isSelected, onSelect, selectionMode, allImages = [] }) {
+function ResourceBubble({ res, topicId, uid, topicName, topicEmoji, topicBg, allSessions = [], allClassLabels = [], onDelete, isSelected, onSelect, selectionMode, allImages = [], topicReminders = [] }) {
   const [showMenu, setShowMenu]   = useState(false);
   const [pcMenu, setPcMenu]       = useState(null);
   const [imgPreview, setImgPreview] = useState(false);
@@ -2016,6 +2296,12 @@ function ResourceBubble({ res, topicId, uid, topicName, topicEmoji, topicBg, all
   const [reminderModal, setReminderModal] = useState(false);
   const [sessionModal, setSessionModal] = useState(false);
   const [classLabelModal, setClassLabelModal] = useState(false);
+  const reminder = topicReminders.find(r => r.resourceId === res.id) || null; // active (non-done) reminder on this resource, if any
+  const markThisReminderDone = async () => {
+    if (!reminder) return;
+    await markReminderDone(uid, reminder.id);
+    showToast("✅ Reminder marked done");
+  };
   const [ocrLoading, setOcrLoad] = useState(false);
   const [textScanMode, setTextScanMode] = useState(false);
   const [scannedWords, setScannedWords] = useState(null);
@@ -2554,9 +2840,16 @@ function ResourceBubble({ res, topicId, uid, topicName, topicEmoji, topicBg, all
               {/* Reminder */}
               <div className="as-row" onClick={()=>{setShowMenu(false);setReminderModal(true);}}>
                 <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>
-                <span className="as-label">Set reminder</span>
+                <span className="as-label">{reminder ? "Reschedule reminder" : "Set reminder"}</span>
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
               </div>
+              {reminder && (
+                <div className="as-row" onClick={()=>{setShowMenu(false);markThisReminderDone();}}>
+                  <span className="as-icon"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="var(--green)" strokeWidth="2.3" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+                  <span className="as-label">✅ Mark reminder done</span>
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="as-chevron"><polyline points="9 18 15 12 9 6"/></svg>
+                </div>
+              )}
               {/* Session label */}
               <div className="as-row" onClick={()=>{setShowMenu(false);setSessionModal(true);}}>
                 <span className="as-icon">🗓️</span>
@@ -2764,6 +3057,7 @@ function ResourceBubble({ res, topicId, uid, topicName, topicEmoji, topicBg, all
       {pcMenu && (
         <PcContextMenu
           x={pcMenu.x} y={pcMenu.y} res={res}
+          reminder={reminder}
           onClose={() => setPcMenu(null)}
           onSelect={() => onSelect(res.id)}
           onEdit={() => { setEditText(res.content); setEditModal(true); }}
@@ -2774,6 +3068,7 @@ function ResourceBubble({ res, topicId, uid, topicName, topicEmoji, topicBg, all
           onCopyText={() => { navigator.clipboard.writeText(res.content); showToast("✅ Copied!"); }}
           onTag={() => { setTagModal(true); }}
           onReminder={() => { setReminderModal(true); }}
+          onMarkReminderDone={markThisReminderDone}
           onSession={() => { setSessionModal(true); }}
           onClassLabel={() => { setClassLabelModal(true); }}
           onCopyImg={async() => { const ok=await copyImageToClipboard(res.fileUrl); showToast(ok?"✅ Image copied!":"🔗 URL copied"); }}
@@ -2833,22 +3128,29 @@ function ResourceBubble({ res, topicId, uid, topicName, topicEmoji, topicBg, all
 
       {reminderModal && (
         <ReminderPickerModal
-          defaultText={
+          title={reminder ? "⏰ Reschedule Reminder" : undefined}
+          defaultText={reminder?.text || (
             res.type==="text" ? `Review: ${(res.content||"").slice(0,40)}`
             : res.type==="link" ? `Check link: ${(res.content||"").slice(0,40)}`
             : `Review: ${res.fileName||res.caption||"this file"}`
-          }
+          )}
+          defaultDueAt={reminder?.dueAt}
           onSave={async (text, dueAt) => {
-            await createReminder(uid, {
-              text, dueAt,
-              topicId, topicName: decodeURIComponent(topicName||"Topic"),
-              topicEmoji: decodeURIComponent(topicEmoji||"📚"), topicBg: decodeURIComponent(topicBg||"#E1F5EE"),
-              resourceId: res.id,
-              resourceCaption: res.type==="text"||res.type==="link" ? (res.content||"").slice(0,60) : (res.fileName||res.caption||""),
-              resourceType: res.type,
-              classLabel: res.classLabel || null,
-            });
-            showToast("⏰ Reminder set!");
+            if (reminder) {
+              await rescheduleReminder(uid, reminder, { text, dueAt });
+              showToast("⏰ Reminder rescheduled!");
+            } else {
+              await createReminder(uid, {
+                text, dueAt,
+                topicId, topicName: decodeURIComponent(topicName||"Topic"),
+                topicEmoji: decodeURIComponent(topicEmoji||"📚"), topicBg: decodeURIComponent(topicBg||"#E1F5EE"),
+                resourceId: res.id,
+                resourceCaption: res.type==="text"||res.type==="link" ? (res.content||"").slice(0,60) : (res.fileName||res.caption||""),
+                resourceType: res.type,
+                classLabel: res.classLabel || null,
+              });
+              showToast("⏰ Reminder set!");
+            }
           }}
           onClose={()=>setReminderModal(false)}
         />
@@ -2937,6 +3239,8 @@ export default function Topic() {
   const [activeSession, setActiveSession] = useState(null);
   const [activeDate,    setActiveDate]    = useState(null); // YYYY-MM-DD
   const [pinnedModal,  setPinnedModal]= useState(false);
+  const [topicReminders, setTopicReminders] = useState([]); // all pending reminders for this topic
+  const [overdueModal, setOverdueModal] = useState(false);
   const [pendingFiles, setPending]    = useState([]);
   const [uploadQuality,setQuality]    = useState("hd");
   // WhatsApp-style: optimistic bubbles shown instantly while uploading
@@ -3061,6 +3365,15 @@ export default function Topic() {
       }, 50);
     });
   }, [topicId, uid, scrollToBottom, scrollToResource]);
+
+  // Reminders belonging to this topic — powers the overdue banner under the header
+  useEffect(() => {
+    if (!uid || !topicId) return;
+    const q = query(collection(db,"users",uid,"reminders"), where("topicId","==",topicId));
+    return onSnapshot(q, snap => {
+      setTopicReminders(snap.docs.map(d => ({ id:d.id, ...d.data() })).filter(r => r.status !== "done"));
+    });
+  }, [uid, topicId]);
 
   useEffect(() => {
     const id = new URLSearchParams(location.search).get("scroll");
@@ -3816,6 +4129,33 @@ const isImageFile = f.type.startsWith("image/");
     return withDividers;
   })();
   const pinned   = resources.filter(r=>r.isPinned);
+  // Collapse multiple pinned files that belong to the same gallery group into
+  // ONE entry (like a single chat bubble) instead of listing each file
+  // separately — a group only has one scrollable anchor (res-{groupId}) anyway.
+  const pinnedEntries = (() => {
+    const groups = new Map(); // groupId -> entry
+    const out = [];
+    for (const r of pinned) {
+      if (r.groupId) {
+        if (groups.has(r.groupId)) groups.get(r.groupId).count++;
+        else {
+          const entry = { id: r.groupId, isGroup: true, groupId: r.groupId, count: 1 };
+          groups.set(r.groupId, entry);
+          out.push(entry);
+        }
+      } else {
+        out.push({ id: r.id, isGroup: false, res: r });
+      }
+    }
+    return out;
+  })();
+  const overdueHere = topicReminders
+    .filter(r => r.dueAt && new Date(r.dueAt) <= new Date())
+    .sort((a,b) => new Date(a.dueAt) - new Date(b.dueAt));
+  const markDoneHere = async (id) => {
+    await markReminderDone(uid, id);
+    showToast("✅ Marked done");
+  };
 
   const allImagesFlat = renderable.flatMap(row => {
   if (row.type === "group") return row.items.filter(r => r.type === "image" || r.type === "video");
@@ -3862,6 +4202,35 @@ const isImageFile = f.type.startsWith("image/");
         </button>
       </div>
 
+      {overdueHere.length > 0 && (
+        <div className="pinned-bar" style={{background:"var(--red-bg)"}}>
+          <span className="pinned-icon">⚠️</span>
+          <div className="pinned-text" style={{cursor:"pointer"}}
+            onClick={()=>{
+              if (overdueHere.length === 1) scrollToResource(overdueHere[0].scrollId || overdueHere[0].resourceId);
+              else setOverdueModal(true);
+            }}>
+            {overdueHere.length === 1 ? (
+              <p style={{color:"var(--red)"}}>Overdue: "{overdueHere[0].text}"</p>
+            ) : (
+              <p style={{color:"var(--red)"}}>{overdueHere.length} reminders overdue in this topic</p>
+            )}
+            {overdueHere.length === 1 && overdueHere[0].resourceCaption && (
+              <span>{overdueHere[0].resourceCaption}</span>
+            )}
+          </div>
+          {overdueHere.length === 1 ? (
+            <button onClick={()=>markDoneHere(overdueHere[0].id)} title="Mark done"
+              style={{flexShrink:0,width:28,height:28,borderRadius:9,border:"1.5px solid var(--red)",
+                background:"transparent",display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer"}}>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="var(--red)" strokeWidth="2.3" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>
+            </button>
+          ) : (
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--red)" strokeWidth="2" strokeLinecap="round" style={{cursor:"pointer"}} onClick={()=>setOverdueModal(true)}><polyline points="9 18 15 12 9 6"/></svg>
+          )}
+        </div>
+      )}
+
       {(allTags.length > 0 || allSessions.length > 0 || resources.some(r => r.isStarred)) && (
         <div className="tag-bar">
           <span className={`tag-pill${!activeTag && !starFilter && !activeSession ? " active" : ""}`}
@@ -3892,12 +4261,12 @@ const isImageFile = f.type.startsWith("image/");
         </div>
       )}
 
-      {pinned.length>0 && (
+      {pinnedEntries.length>0 && (
         <div className="pinned-bar" onClick={()=>setPinnedModal(true)}>
           <span className="pinned-icon">📌</span>
           <div className="pinned-text">
-            <p>{pinned.length} pinned message{pinned.length>1?"s":""}</p>
-            <span>{pinned[0]?.content||pinned[0]?.fileName||"Pinned resource"}</span>
+            <p>{pinnedEntries.length} pinned message{pinnedEntries.length>1?"s":""}</p>
+            <span>{pinnedEntries[0]?.isGroup ? `${pinnedEntries[0].count} file${pinnedEntries[0].count>1?"s":""} in a group` : (pinnedEntries[0]?.res?.content||pinnedEntries[0]?.res?.fileName||"Pinned resource")}</span>
           </div>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" strokeWidth="2" strokeLinecap="round"><polyline points="9 18 15 12 9 6"/></svg>
         </div>
@@ -3929,12 +4298,15 @@ const isImageFile = f.type.startsWith("image/");
               <GroupBubble
   items={row.items}
   topicId={topicId} uid={uid}
+  topicName={topicName} topicEmoji={topicEmoji} topicBg={topicBg}
   onDelete={deleteResources}
   selectedIds={selectedIds}
   onSelect={toggleSel}
   selectionMode={selMode}
   allImagesFlat={allImagesFlat}
   allSessions={allSessions}
+  allClassLabels={allClassLabels}
+  topicReminders={topicReminders}
 />
             </div>
           );
@@ -3947,6 +4319,7 @@ const isImageFile = f.type.startsWith("image/");
                 onDelete={deleteResources} isSelected={selectedIds.has(r.id)}
                 onSelect={toggleSel} selectionMode={selMode}
                 allImages={allImagesFlat}
+                topicReminders={topicReminders}
               />
             </div>
           );
@@ -4167,21 +4540,62 @@ const isImageFile = f.type.startsWith("image/");
             <div className="modal-handle"/>
             <p style={{fontSize:16,fontWeight:700,color:"var(--text)",marginBottom:14}}>📌 Pinned</p>
             <div style={{display:"flex",flexDirection:"column",gap:8}}>
-              {pinned.map(r=>(
-                <div key={r.id}
+              {pinnedEntries.map(entry=>(
+                <div key={entry.id}
                   style={{padding:"11px 13px",background:"var(--bg3)",borderRadius:"var(--r)",cursor:"pointer",border:"1px solid var(--border)"}}
-                  onClick={()=>{setPinnedModal(false);setTimeout(()=>document.getElementById(`res-${r.id}`)?.scrollIntoView({behavior:"smooth",block:"center"}),100)}}
+                  onClick={()=>{setPinnedModal(false);setTimeout(()=>scrollToResource(entry.isGroup?entry.groupId:entry.res.id),100)}}
                 >
-                  <p style={{fontSize:13,fontWeight:500,color:"var(--text)"}}>
-                    {r.type==="image"?"📷 Image":r.type==="video"?"🎬 "+r.fileName:r.type==="audio"?"🎵 "+r.fileName:r.type==="pdf"||r.type==="file"?"📄 "+r.fileName:r.content?.slice(0,60)||"Resource"}
-                  </p>
-                  <p style={{fontSize:11,color:"var(--text3)",marginTop:2}}>{r.type} · tap to jump</p>
+                  {entry.isGroup ? (
+                    <>
+                      <p style={{fontSize:13,fontWeight:500,color:"var(--text)"}}>🗂️ Group · {entry.count} file{entry.count>1?"s":""} pinned</p>
+                      <p style={{fontSize:11,color:"var(--text3)",marginTop:2}}>group · tap to jump</p>
+                    </>
+                  ) : (
+                    <>
+                      <p style={{fontSize:13,fontWeight:500,color:"var(--text)"}}>
+                        {entry.res.type==="image"?"📷 Image":entry.res.type==="video"?"🎬 "+entry.res.fileName:entry.res.type==="audio"?"🎵 "+entry.res.fileName:entry.res.type==="pdf"||entry.res.type==="file"?"📄 "+entry.res.fileName:entry.res.content?.slice(0,60)||"Resource"}
+                      </p>
+                      <p style={{fontSize:11,color:"var(--text3)",marginTop:2}}>{entry.res.type} · tap to jump</p>
+                    </>
+                  )}
                 </div>
               ))}
             </div>
           </div>
         </div>
       )}
+
+      {overdueModal && (
+        <div className="modal-overlay" onClick={()=>setOverdueModal(false)}>
+          <div className="modal-sheet" onClick={e=>e.stopPropagation()}>
+            <div className="modal-handle"/>
+            <p style={{fontSize:16,fontWeight:700,color:"var(--red)",marginBottom:14}}>⚠️ Overdue in this topic</p>
+            <div style={{display:"flex",flexDirection:"column",gap:8}}>
+              {overdueHere.map(r=>(
+                <div key={r.id} style={{display:"flex",alignItems:"center",gap:8,
+                  background:"var(--red-bg)",borderRadius:"var(--r)",padding:"9px 9px 9px 13px",border:"1px solid var(--border)"}}>
+                  <div style={{flex:1,minWidth:0,cursor:(r.scrollId||r.resourceId)?"pointer":"default"}}
+                    onClick={()=>{
+                      const anchor = r.scrollId || r.resourceId;
+                      if (!anchor) return;
+                      setOverdueModal(false);
+                      setTimeout(()=>scrollToResource(anchor), 100);
+                    }}>
+                    <p style={{fontSize:13,fontWeight:600,color:"var(--text)"}}>{r.text}</p>
+                    {r.resourceCaption && <p style={{fontSize:11,color:"var(--red)",marginTop:2,fontWeight:600}}>{r.resourceCaption}</p>}
+                  </div>
+                  <button onClick={()=>markDoneHere(r.id)} title="Mark done"
+                    style={{flexShrink:0,width:30,height:30,borderRadius:9,border:"1.5px solid var(--red)",
+                      background:"transparent",display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer"}}>
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="var(--red)" strokeWidth="2.3" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
 
       {/* ══ Floating Topic Chat Button ══ */}
       {!selMode && !chatOpen && (

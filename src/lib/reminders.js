@@ -53,6 +53,9 @@ export async function createReminder(uid, {
   text, dueAt,
   topicId = null, topicName = null, topicEmoji = null, topicBg = null,
   resourceId = null, resourceCaption = null, resourceType = null,
+  scrollId = null,     // DOM anchor to scroll to when opened, if different from resourceId
+                        // (e.g. a single file inside a gallery group has no anchor of its own —
+                        // resourceId stays the file's real id for matching, scrollId points at the group)
   classLabel = null,   // carried over from the resource's class label, if any — powers Study Progress → By Class
 }) {
   const ref = await addDoc(collection(db, "users", uid, "reminders"), {
@@ -62,14 +65,16 @@ export async function createReminder(uid, {
     pushSent: false,       // set true by the Cloud Function once a real push has gone out
     topicId, topicName, topicEmoji, topicBg,
     resourceId, resourceCaption, resourceType,
+    scrollId: scrollId || resourceId,
     classLabel,
     createdAt: serverTimestamp(),
   });
 
   await requestNotifPerm(uid);
 
+  const anchor = scrollId || resourceId;
   const url = topicId
-    ? `/topic/${topicId}/${encodeURIComponent(topicName||"Topic")}/${encodeURIComponent(topicEmoji||"📚")}/${encodeURIComponent(topicBg||"#E1F5EE")}${resourceId ? `?scroll=${resourceId}` : ""}`
+    ? `/topic/${topicId}/${encodeURIComponent(topicName||"Topic")}/${encodeURIComponent(topicEmoji||"📚")}/${encodeURIComponent(topicBg||"#E1F5EE")}${anchor ? `?scroll=${anchor}` : ""}`
     : "/reminders";
   await scheduleSwAlarm({ id: ref.id, text, dueAt, url });
 
@@ -89,10 +94,24 @@ export async function snoozeReminder(uid, reminder, minutes = 30) {
   await updateDoc(doc(db, "users", uid, "reminders", reminder.id), {
     dueAt: newDue, notified: false, status: "pending", pushSent: false,
   });
+  const anchor = reminder.scrollId || reminder.resourceId;
   const url = reminder.topicId
-    ? `/topic/${reminder.topicId}/${encodeURIComponent(reminder.topicName||"Topic")}/${encodeURIComponent(reminder.topicEmoji||"📚")}/${encodeURIComponent(reminder.topicBg||"#E1F5EE")}${reminder.resourceId ? `?scroll=${reminder.resourceId}` : ""}`
+    ? `/topic/${reminder.topicId}/${encodeURIComponent(reminder.topicName||"Topic")}/${encodeURIComponent(reminder.topicEmoji||"📚")}/${encodeURIComponent(reminder.topicBg||"#E1F5EE")}${anchor ? `?scroll=${anchor}` : ""}`
     : "/reminders";
   await scheduleSwAlarm({ id: reminder.id, text: reminder.text, dueAt: newDue, url });
+}
+
+// Change the text/time on an EXISTING reminder in place (rather than creating
+// a duplicate) — used by the "Reschedule reminder" menu action.
+export async function rescheduleReminder(uid, reminder, { text, dueAt }) {
+  await updateDoc(doc(db, "users", uid, "reminders", reminder.id), {
+    text, dueAt, status: "pending", notified: false, pushSent: false,
+  });
+  const anchor = reminder.scrollId || reminder.resourceId;
+  const url = reminder.topicId
+    ? `/topic/${reminder.topicId}/${encodeURIComponent(reminder.topicName||"Topic")}/${encodeURIComponent(reminder.topicEmoji||"📚")}/${encodeURIComponent(reminder.topicBg||"#E1F5EE")}${anchor ? `?scroll=${anchor}` : ""}`
+    : "/reminders";
+  await scheduleSwAlarm({ id: reminder.id, text, dueAt, url });
 }
 
 export function markReminderNotified(uid, id) {
@@ -101,7 +120,8 @@ export function markReminderNotified(uid, id) {
 
 export function deleteReminderLink(reminder) {
   if (!reminder.topicId) return "/reminders";
-  return `/topic/${reminder.topicId}/${encodeURIComponent(reminder.topicName||"Topic")}/${encodeURIComponent(reminder.topicEmoji||"📚")}/${encodeURIComponent(reminder.topicBg||"#E1F5EE")}${reminder.resourceId ? `?scroll=${reminder.resourceId}` : ""}`;
+  const anchor = reminder.scrollId || reminder.resourceId;
+  return `/topic/${reminder.topicId}/${encodeURIComponent(reminder.topicName||"Topic")}/${encodeURIComponent(reminder.topicEmoji||"📚")}/${encodeURIComponent(reminder.topicBg||"#E1F5EE")}${anchor ? `?scroll=${anchor}` : ""}`;
 }
 
 // When a resource with a linked reminder gets moved to another topic, the
@@ -111,10 +131,16 @@ export function deleteReminderLink(reminder) {
 export async function relinkReminder(uid, { oldResourceId, newResourceId, newTopicId, newTopicName, newTopicEmoji, newTopicBg }) {
   if (!oldResourceId) return;
   const snap = await getDocs(query(collection(db, "users", uid, "reminders"), where("resourceId", "==", oldResourceId)));
-  await Promise.all(snap.docs.map(d => updateDoc(d.ref, {
-    resourceId: newResourceId,
-    topicId: newTopicId, topicName: newTopicName, topicEmoji: newTopicEmoji, topicBg: newTopicBg,
-  })));
+  await Promise.all(snap.docs.map(d => {
+    const data = d.data();
+    return updateDoc(d.ref, {
+      resourceId: newResourceId,
+      // Only follow scrollId along if it was pointing at the same id (i.e. a standalone
+      // resource, not a group reminder whose scrollId is a separate groupId).
+      scrollId: data.scrollId === oldResourceId ? newResourceId : (data.scrollId || newResourceId),
+      topicId: newTopicId, topicName: newTopicName, topicEmoji: newTopicEmoji, topicBg: newTopicBg,
+    });
+  }));
 }
 
 // ── Alarm sound — short repeating beep using Web Audio, no asset files needed ─

@@ -38,11 +38,32 @@ export function routineOccursOnDay(slot, dayIdx) {
 }
 
 export function routineIsOngoing(slot, now = new Date()) {
-  const todayIdx = now.getDay();
-  if (!routineOccursOnDay(slot, todayIdx)) return false;
-  if (!routineIsRecurring(slot) && slot.date !== isoDate(now)) return false;
+  const s = timeToMins(slot.startTime), e = timeToMins(slot.endTime);
   const mins = now.getHours() * 60 + now.getMinutes();
-  return timeToMins(slot.startTime) <= mins && mins < timeToMins(slot.endTime);
+
+  const occursOn = (dayIdx, dateForOneTime) =>
+    routineIsRecurring(slot) ? routineOccursOnDay(slot, dayIdx) : slot.date === dateForOneTime;
+
+  if (s === e) return false; // zero-duration slot, never "ongoing"
+
+  if (s < e) {
+    // normal same-day window
+    return occursOn(now.getDay(), isoDate(now)) && s <= mins && mins < e;
+  }
+
+  // Overnight window — end time is earlier than start because it crosses
+  // midnight (e.g. 11:33 PM → 12:04 AM). Ongoing in two cases:
+  if (mins >= s) {
+    // still "today" (the day it started), after start, before midnight
+    return occursOn(now.getDay(), isoDate(now));
+  }
+  if (mins < e) {
+    // already past midnight, before end — this is still YESTERDAY's occurrence
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    return occursOn(yesterday.getDay(), isoDate(yesterday));
+  }
+  return false;
 }
 
 // Next real-world Date/time this slot starts. Mirrors lib/schedule.js's
@@ -78,4 +99,22 @@ export function routineIsUpcoming(slot, now = new Date()) {
   if (routineIsRecurring(slot)) return true;
   const occ = routineNextOccurrence(slot, now);
   return occ ? occ.getTime() >= now.getTime() : false;
+}
+
+// Today's start/end Date for a slot that's currently ongoing (or about to
+// start today) — used instead of routineNextOccurrence() so an ongoing
+// class keeps showing (with its real, already-past start time) instead of
+// jumping straight to next week's occurrence the instant it starts.
+export function routineTodayStart(slot, now = new Date()) {
+  const [h, m] = (slot.startTime || "00:00").split(":").map(Number);
+  const d = new Date(now);
+  d.setHours(h, m, 0, 0);
+  return d;
+}
+
+export function routineTodayEnd(slot, now = new Date()) {
+  const [h, m] = (slot.endTime || "23:59").split(":").map(Number);
+  const d = new Date(now);
+  d.setHours(h, m, 0, 0);
+  return d;
 }
