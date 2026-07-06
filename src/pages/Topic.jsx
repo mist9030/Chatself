@@ -17,6 +17,11 @@ import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 import { getStorageConfig } from "../lib/cloudinary";
 import { createReminder, relinkReminder, markReminderDone, rescheduleReminder } from "../lib/reminders";
+import { extractPdfText, extractFileText } from "../lib/textExtract";
+
+// Free Groq vision model — used by Topic Chat whenever the topic has image
+// resources, so the AI can actually SEE them (not just their filename/OCR text).
+const GROQ_VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct";
 
 function timeStr(ts) {
   if (!ts) return "";
@@ -3434,52 +3439,11 @@ export default function Topic() {
   const [chatLoading,  setChatLoading]= useState(false);
   const chatEndRef   = useRef(null);
   const chatInputRef = useRef(null);
-  // window-level cache — survives re-renders, cleared only on page reload
-  if (!window.__csTopicPdfCache) window.__csTopicPdfCache = {};
-  if (!window.__csGroqKeyCache)  window.__csGroqKeyCache  = {};
-  const pdfCacheRef       = useRef(window.__csTopicPdfCache);
+  if (!window.__csGroqKeyCache) window.__csGroqKeyCache = {};
   const groqKeyRef        = useRef(window.__csGroqKeyCache.key || "");
   const pdfContextCacheRef = useRef("__NOT_LOADED__"); // cache built PDF context string per chat open
-
-  // ── Extract text from a PDF URL using PDF.js (CDN UMD build) ────────────────
-  const extractPdfText = async (url) => {
-    // Return cached result if already extracted this session
-    if (pdfCacheRef.current[url] !== undefined) return pdfCacheRef.current[url];
-    try {
-      // Load PDF.js UMD build — sets window.pdfjsLib automatically
-      if (!window.pdfjsLib) {
-        await new Promise((resolve, reject) => {
-          const s = document.createElement("script");
-          s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
-          s.onload = resolve; s.onerror = reject;
-          document.head.appendChild(s);
-        });
-        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-          "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-      }
-      const pdfjsLib = window.pdfjsLib;
-      if (!pdfjsLib) throw new Error("pdfjs not loaded");
-
-      // Fetch PDF bytes (Cloudinary URLs are CORS-open)
-      const bytes = await fetch(url).then(r => r.arrayBuffer());
-      const pdf   = await pdfjsLib.getDocument({ data: bytes }).promise;
-      const maxPages = Math.min(pdf.numPages, 3); // max 3 pages — free tier token limit
-      let fullText = "";
-      for (let i = 1; i <= maxPages; i++) {
-        const page    = await pdf.getPage(i);
-        const content = await page.getTextContent();
-        const pageText = content.items.map(item => item.str).join(" ");
-        fullText += `[Page ${i}]\n${pageText}\n\n`;
-      }
-      const result = fullText.trim().slice(0, 2500); // ~600 tokens max per PDF
-      pdfCacheRef.current[url] = result; // cache for this session
-      return result;
-    } catch (e) {
-      console.warn("PDF extract failed:", e);
-      pdfCacheRef.current[url] = null; // cache failure too — don't retry
-      return null;
-    }
-  };
+  const fileContextCacheRef = useRef("__NOT_LOADED__"); // cache built .docx/.txt context string per chat open
+  const visionNoticeRef   = useRef(null); // topicId we've already shown the "Vision AI" toast for, so it doesn't repeat every message
 
   const runAi = async (mode, sessionLabel = null) => {
     // Grab Groq key from Firebase
@@ -3531,10 +3495,28 @@ export default function Topic() {
       pdfPart = pdfTexts.filter(Boolean).join("\n\n");
     }
 
-    // ── Combine all content ──────────────────────────────────────────────────
-    const allContent = [textPart, audioTranscripts, pdfPart].filter(Boolean).join("\n\n");
+    // ── 3b. Generic files (.docx / .txt) — same idea as PDFs above ──────────
+    const fileResources = scopedResources.filter(r => r.type === "file" && r.fileUrl).slice(0, 3);
+    let filePart = "";
+    if (fileResources.length > 0) {
+      showToast(`📄 Reading ${fileResources.length} file${fileResources.length > 1 ? "s" : ""}…`);
+      const fileTexts = await Promise.all(
+        fileResources.map(async r => {
+          const text = await extractFileText(r.fileUrl, r.fileName || "");
+          return text ? `--- File: ${r.fileName}${tag(r)} ---\n${text}` : null;
+        })
+      );
+      filePart = fileTexts.filter(Boolean).join("\n\n");
+    }
 
-    if (!allContent.trim()) {
+    // ── 4. Images — vision, same as Topic Chat: capped to the most recent 4 ──
+    const imageResources = scopedResources.filter(r => r.type === "image" && r.fileUrl).slice(-4);
+    const useVision = imageResources.length > 0;
+
+    // ── Combine all content ──────────────────────────────────────────────────
+    const allContent = [textPart, audioTranscripts, pdfPart, filePart].filter(Boolean).join("\n\n");
+
+    if (!allContent.trim() && !useVision) {
       showToast(sessionLabel ? `⚠️ No readable content in "${sessionLabel}" yet` : "⚠️ No readable content in this topic yet");
       setAiModal(null); setAiLoading(false); return;
     }
@@ -3544,24 +3526,33 @@ export default function Topic() {
       textPart && `${scopedResources.filter(r=>r.type==="text"||r.type==="link").length} notes`,
       audioTranscripts && `${scopedResources.filter(r=>r.type==="audio"&&(r.ocrText||r.transcript)).length} voice`,
       pdfPart && `${pdfResources.length} PDF`,
+      filePart && `${fileResources.length} file${fileResources.length>1?"s":""}`,
+      useVision && `${imageResources.length} image${imageResources.length>1?"s":""}`,
     ].filter(Boolean).join(", ");
     showToast(`✨ AI reading${scopeLabel}: ${sourceList}…`);
 
     const prompt = mode === "summary"
-      ? `You are a helpful study assistant. The user has saved content in a topic called "${topicNameDec}"${scopeLabel}. Summarize it in clear structured markdown: key points, main themes, and 3 actionable takeaways. Be concise.\n\nContent:\n${allContent}`
+      ? `You are a helpful study assistant. The user has saved content in a topic called "${topicNameDec}"${scopeLabel}. Summarize it in clear structured markdown: key points, main themes, and 3 actionable takeaways. Be concise.${useVision ? " Some content is provided as images below — look at them directly." : ""}\n\nContent:\n${allContent || "(see attached images)"}`
       : mode === "prep"
-      ? `You are a helpful exam-prep assistant. The user wants to prepare for "${sessionLabel}" in the topic "${topicNameDec}". Using ONLY the content below, produce a structured prep sheet in markdown with these sections:\n## Key Topics\n## Important Definitions & Concepts\n## Likely Exam Questions (5-8, with brief answers)\n## Quick Study Checklist\nBe thorough but concise. If the content seems incomplete for proper prep, mention what's missing.\n\nContent:\n${allContent}`
-      : `Generate exactly 5 multiple-choice quiz questions from the following content on "${topicNameDec}"${scopeLabel}. Return ONLY a valid JSON array, no markdown fences, no extra text:\n[\n  {"q":"question","options":["A","B","C","D"],"answer":0}\n]\n\nContent:\n${allContent}`;
+      ? `You are a helpful exam-prep assistant. The user wants to prepare for "${sessionLabel}" in the topic "${topicNameDec}". Using ONLY the content below (and any attached images), produce a structured prep sheet in markdown with these sections:\n## Key Topics\n## Important Definitions & Concepts\n## Likely Exam Questions (5-8, with brief answers)\n## Quick Study Checklist\nBe thorough but concise. If the content seems incomplete for proper prep, mention what's missing.\n\nContent:\n${allContent || "(see attached images)"}`
+      : `Generate exactly 5 multiple-choice quiz questions from the following content${useVision ? " and attached images" : ""} on "${topicNameDec}"${scopeLabel}. Return ONLY a valid JSON array, no markdown fences, no extra text:\n[\n  {"q":"question","options":["A","B","C","D"],"answer":0}\n]\n\nContent:\n${allContent || "(see attached images)"}`;
+
+    const messageContent = useVision
+      ? [
+          { type: "text", text: prompt },
+          ...imageResources.map(r => ({ type: "image_url", image_url: { url: r.fileUrl } })),
+        ]
+      : prompt;
 
     try {
       const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": `Bearer ${groqKey}` },
         body: JSON.stringify({
-          model: "llama-3.3-70b-versatile",
+          model: useVision ? GROQ_VISION_MODEL : "llama-3.3-70b-versatile",
           max_tokens: 1200,
           stream: mode !== "quiz",
-          messages: [{ role: "user", content: prompt }],
+          messages: [{ role: "user", content: messageContent }],
         }),
       });
       if (!res.ok) throw new Error("API error " + res.status);
@@ -3656,6 +3647,23 @@ const topicContext = dedupedResources.map((r, i) => {
       pdfContext = pdfContextCacheRef.current;
     }
 
+    // ── 2b. Generic files (.docx / .txt) — same idea, extracted once and cached ──
+    const fileResourcesForChat = resources.filter(r => r.type === "file" && r.fileUrl).slice(0, 3);
+    let fileContext = "";
+    if (fileResourcesForChat.length > 0) {
+      if (fileContextCacheRef.current === "__NOT_LOADED__") {
+        showToast(`📄 ফাইল পড়ছি (${fileResourcesForChat.length}টি)… শুধু একবার`);
+        const fileTexts = await Promise.all(
+          fileResourcesForChat.map(async r => {
+            const text = await extractFileText(r.fileUrl, r.fileName || "");
+            return text ? `--- File: ${r.fileName} ---\n${text}` : null;
+          })
+        );
+        fileContextCacheRef.current = fileTexts.filter(Boolean).join("\n\n");
+      }
+      fileContext = fileContextCacheRef.current;
+    }
+
     // ── 3. Audio transcripts ───────────────────────────────────────────────────
     const audioTranscripts = resources
       .filter(r => r.type === "audio" && (r.ocrText || r.transcript))
@@ -3666,11 +3674,22 @@ const topicContext = dedupedResources.map((r, i) => {
     const imageCount = resources.filter(r => r.type === "image").length;
     const audioCount = resources.filter(r => r.type === "audio").length;
 
+    // ── 4. Images — actually SHOW them to the AI (vision), not just filename/OCR ──
+    // Capped to the most recent 4 to keep the request size + free-tier rate
+    // limits reasonable. Cloudinary URLs are public, so we can pass them
+    // straight through as image_url — no base64 conversion needed.
+    const imageResourcesForVision = resources.filter(r => r.type === "image" && r.fileUrl).slice(-4);
+    const useVision = imageResourcesForVision.length > 0;
+    if (useVision && visionNoticeRef.current !== topicId) {
+      visionNoticeRef.current = topicId;
+      showToast(`🖼️ Vision AI দেখছে ${imageResourcesForVision.length}টা ছবি`);
+    }
+
     const systemPrompt = `You are ChatSelf AI — a smart assistant built into the topic "${topicNameDec}".
 
 IMPORTANT: You can see ALL ${dedupedResources.length} unique resources saved in this topic (duplicates removed). Use them to answer accurately.
 COMPLETE RESOURCE LIST for "${topicNameDec}":
-${topicContext || "  (no resources yet)"}${pdfContext ? `\n\nPDF CONTENT:\n${pdfContext}` : ""}${audioTranscripts ? `\n\nVOICE NOTE TRANSCRIPTS:\n${audioTranscripts}` : ""}
+${topicContext || "  (no resources yet)"}${pdfContext ? `\n\nPDF CONTENT:\n${pdfContext}` : ""}${fileContext ? `\n\nFILE CONTENT:\n${fileContext}` : ""}${audioTranscripts ? `\n\nVOICE NOTE TRANSCRIPTS:\n${audioTranscripts}` : ""}${useVision ? `\n\nNOTE: The actual image files are attached below (vision) — look at them directly, don't just rely on filenames.` : ""}
 
 RULES:
 - Some resources are tagged "[session: NAME, DATE]" — this means the user organized it under that class/lecture/date. When the user asks about a specific session/date/class (e.g. "Lecture 1", "CT-01"), ONLY use resources tagged with that session.
@@ -3683,13 +3702,27 @@ RULES:
 - For summary: summarize all content types (notes, links, files)
 - For quiz: generate questions from notes and PDF content above`;
 
-    const userMsg = { role: "user", content: msg };
+    const userMsg = { role: "user", content: msg }; // stays a plain string — this is what renders in the chat UI
     const newMsgs = [...chatMsgs, userMsg];
     setChatMsgs(newMsgs);
     setChatInput("");
     setChatLoading(true);
     if (chatInputRef.current) chatInputRef.current.style.height = "auto";
     setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
+
+    // Build the API-only message list — separate from newMsgs/chatMsgs (which
+    // must stay plain strings for rendering). Only the CURRENT turn becomes a
+    // multimodal content array, carrying the actual image bytes via image_url.
+    const apiMessages = newMsgs.slice(-4).map(m => ({ role: m.role, content: m.content }));
+    if (useVision) {
+      apiMessages[apiMessages.length - 1] = {
+        role: "user",
+        content: [
+          { type: "text", text: msg },
+          ...imageResourcesForVision.map(r => ({ type: "image_url", image_url: { url: r.fileUrl } })),
+        ],
+      };
+    }
 
     let aiText = "";
     try {
@@ -3700,12 +3733,12 @@ RULES:
           method: "POST",
           headers: { "Content-Type": "application/json", "Authorization": `Bearer ${groqKey}` },
           body: JSON.stringify({
-            model: "llama-3.1-8b-instant", // fast, high TPM on free tier
+            model: useVision ? GROQ_VISION_MODEL : "llama-3.1-8b-instant", // vision model only when images are actually attached — otherwise stick to the faster text model
             max_tokens: 500,
             stream: true,
             messages: [
               { role: "system", content: systemPrompt },
-              ...newMsgs.slice(-4).map(m => ({ role: m.role, content: m.content })),
+              ...apiMessages,
             ],
           }),
         });
@@ -4631,7 +4664,7 @@ const isImageFile = f.type.startsWith("image/");
             flexShrink:0, background:"var(--nav-bg)",
             backdropFilter:"blur(16px)", WebkitBackdropFilter:"blur(16px)",
           }}>
-            <button onClick={() => { setChatOpen(false); pdfContextCacheRef.current = "__NOT_LOADED__"; }} style={{
+            <button onClick={() => { setChatOpen(false); pdfContextCacheRef.current = "__NOT_LOADED__"; fileContextCacheRef.current = "__NOT_LOADED__"; }} style={{
               background:"none", border:"none", cursor:"pointer",
               color:"var(--text3)", padding:4, display:"flex", alignItems:"center",
             }}>

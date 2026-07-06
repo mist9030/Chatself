@@ -6,6 +6,7 @@ import {
 } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { showToast } from "../lib/toast";
+import { extractPdfText as extractPdfTextFromUrl, extractFileText as extractFileTextFromUrl } from "../lib/textExtract";
 
 // ── Groq API — Free, fastest LLM API available ───────────────────────────────
 // Free tier: 14,400 req/day, 30 RPM, Llama 3.3 70B
@@ -309,7 +310,7 @@ export default function AiAssistant() {
             const sTag = r.sessionLabel ? `, session:"${r.sessionLabel}"${r.sessionDate?` (${r.sessionDate})`:""}` : "";
             if (r.type==="text")                      topic.resources.push({ type:"text",  content:r.content?.slice(0,300), tags:r.tags, sTag });
             else if (r.type==="link")                 topic.resources.push({ type:"link",  title:r.linkTitle||r.content?.slice(0,60), url:r.content, tags:r.tags, sTag });
-            else if (r.type==="pdf"||r.type==="file") topic.resources.push({ type:"file",  name:r.fileName, tags:r.tags, sTag });
+            else if (r.type==="pdf"||r.type==="file") topic.resources.push({ type:"file",  name:r.fileName, fileUrl:r.fileUrl||null, sourceType:r.type, tags:r.tags, sTag });
             else if (r.type==="image")                topic.resources.push({ type:"image", caption:r.caption, fileName:r.fileName, ocrText:r.ocrText?.slice(0,200), tags:r.tags, sTag });
             else if (r.type==="video")                topic.resources.push({ type:"video", name:r.fileName, tags:r.tags, sTag });
             else if (r.type==="audio")                topic.resources.push({ type:"audio", name:r.fileName, tags:r.tags, sTag });
@@ -326,6 +327,32 @@ export default function AiAssistant() {
         }
         return topic;
       }));
+
+      // ── Read actual PDF/.docx/.txt content — capped across the WHOLE account
+      // (not per-topic) since this runs on every message here, unlike the
+      // per-topic Topic Chat. Cached by URL in lib/textExtract, so repeat
+      // messages in the same session don't re-download/re-parse. ────────────
+      const readableDocs = [];
+      for (const t of topics) {
+        for (const r of t.resources) {
+          if (r.type === "file" && r.fileUrl) readableDocs.push({ topicName: t.name, name: r.name, fileUrl: r.fileUrl, sourceType: r.sourceType });
+          if (readableDocs.length >= 4) break;
+        }
+        if (readableDocs.length >= 4) break;
+      }
+      let docContext = "";
+      if (readableDocs.length > 0) {
+        const cache = window.__csTextExtractCache || {};
+        const uncached = readableDocs.filter(d => cache[d.fileUrl] === undefined).length;
+        if (uncached > 0) showToast(`📄 Reading ${uncached} document${uncached>1?"s":""}…`);
+        const docTexts = await Promise.all(readableDocs.map(async d => {
+          const text = d.sourceType === "pdf"
+            ? await extractPdfTextFromUrl(d.fileUrl)
+            : await extractFileTextFromUrl(d.fileUrl, d.name || "");
+          return text ? `--- "${d.name}" (in topic "${d.topicName}") ---\n${text}` : null;
+        }));
+        docContext = docTexts.filter(Boolean).join("\n\n");
+      }
 
       const lines = [
         `The user has ${topics.length} topics in total.`,
@@ -351,7 +378,7 @@ export default function AiAssistant() {
         })
       ];
 
-      const ctx = lines.join("\n").slice(0, 40000);
+      const ctx = (lines.join("\n") + (docContext ? `\n\nDOCUMENT CONTENT (actual text read from PDF/Word/text files above):\n${docContext}` : "")).slice(0, 50000);
       setCtx(ctx);
       return ctx;
     } catch(e) {
